@@ -24,6 +24,8 @@ func isNilable(t types.Type) bool {
 // Paste is a sibling's check rewritten for the function that lacks it.
 type Paste struct {
 	Text string
+	// If is the check without its body, on one line.
+	If string
 	// Imports are the import specs the target's file needs added.
 	Imports []string
 }
@@ -83,6 +85,13 @@ func (g *Guard) PasteInto(f *Func) (Paste, bool) {
 		b.WriteString(p.rewrite(st.Pos(), st.End(), subs) + "; ")
 	}
 	note(g.Cond)
+	b.WriteString("(" + p.rewrite(g.Cond.Pos(), g.Cond.End(), subs) + ")")
+	head := OneLine(b.String())
+	b.Reset()
+	b.WriteString("if ")
+	if st := g.setup(); st != nil {
+		b.WriteString(p.rewrite(st.Pos(), st.End(), subs) + "; ")
+	}
 	b.WriteString(p.rewrite(g.Cond.Pos(), g.Cond.End(), subs) + " {\n")
 	body := g.If.Body.List
 	for _, st := range body[:len(body)-1] {
@@ -115,7 +124,7 @@ func (g *Guard) PasteInto(f *Func) (Paste, bool) {
 		text = string(out)
 	}
 
-	return Paste{Text: text, Imports: specs}, true
+	return Paste{Text: text, If: head, Imports: specs}, true
 }
 
 func (p *Package) rewrite(from, to token.Pos, subs []replacement) string {

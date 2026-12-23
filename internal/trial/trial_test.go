@@ -171,6 +171,100 @@ func TestRuntimeWorksInOldModules(t *testing.T) {
 	}
 }
 
+// A field that a method sets to nil needs no similar functions.
+func TestFollowsTheCause(t *testing.T) {
+	const src = `
+type T struct { n *int }
+func New() *T { n := 1; return &T{n: &n} }
+func (t *T) Get() int { return *t.n }
+func (t *T) Drop() { t.n = nil }
+`
+	const handles = "func (t *T) Ready() bool { return t.n != nil }\n"
+	const test = `import "testing"
+func TestT(t *testing.T) { if New().Get() != 1 { t.Error("not 1") } }
+`
+	tests := map[string]struct {
+		more, test string
+		want       Verdict
+		reason     string
+	}{
+		"another function reckons with it": {handles, "", Confirmed, ""},
+		"no other function does":           {"", "", Undecided, "no other function reckons with that state"},
+		"a test wants the crash": {
+			handles, `func TestGone(t *testing.T) { v := New(); v.Drop(); defer func() { if recover() == nil { t.Error("no panic") } }(); v.Get() }`,
+			Dropped, "left out on purpose",
+		},
+		"ends the value": {
+			`func (t *T) Ready() bool { return t.n != nil }
+			func (t *T) Close() { t.n = nil }`, "", Confirmed, "",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := judged(t, src+tt.more, test+tt.test)["T.Get"]
+			if f == nil || f.Verdict != tt.want || !strings.HasPrefix(f.Reason, tt.reason) {
+				t.Fatalf("got %+v", f)
+			}
+			if f.Cause == nil || f.Verdict == Confirmed && f.Harm.Made != "T.Drop" {
+				t.Errorf("got cause %+v, harm %+v", f.Cause, f.Harm)
+			}
+		})
+	}
+	// Reading a nil map does no harm.
+	got := judged(t, `
+type T struct { m map[string]int }
+func New() *T { return &T{m: map[string]int{}} }
+func (t *T) Ready() bool { return t.m != nil }
+func (t *T) Get() int { return t.m["a"] }
+func (t *T) Put() { t.m["a"] = 1 }
+func (t *T) Drop() { t.m = nil }
+`, `import "testing"
+func TestT(t *testing.T) { v := New(); v.Put(); if v.Get() != 1 { t.Error("not 1") } }`)
+	if got["T.Get"] == nil || got["T.Get"].Verdict != Dropped || got["T.Put"] == nil || got["T.Put"].Verdict != Confirmed {
+		t.Errorf("a nil map: got %+v and %+v", got["T.Get"], got["T.Put"])
+	}
+}
+
+// Values that a test passes come back in a later run as they were.
+func TestKeepsPlainArguments(t *testing.T) {
+	const src = `
+type T struct { n *int; got string }
+type Name string
+type Level uint8
+func (t *T) A() int { if t.n == nil { return 0 }; return *t.n }
+func (t *T) B() int { if t.n == nil { return 0 }; return *t.n }
+func (t *T) X(%s) { if %s { *t.n = 1 } }
+`
+	tests := map[string]struct{ param, value, cond string }{
+		"string":         {"v string", `"a\tb\n\xff"`, `v == "a\tb\n\xff"`},
+		"named string":   {"v Name", `"n"`, `v == "n"`},
+		"bytes":          {"v []byte", `[]byte{0, 9, 10}`, `string(v) == "\x00\t\n"`},
+		"integer":        {"v int64", "-1 << 63", "v == -1<<63"},
+		"named unsigned": {"v Level", "255", "v == 255"},
+		"unsigned":       {"v uint64", "1<<64 - 1", "v == 1<<64-1"},
+		"float":          {"v float32", "0.1", "v == 0.1"},
+		"boolean":        {"v bool", "true", "v"},
+		"second":         {"_ int, w string, v string", `1, "w", "v"`, `v == "v" && w == "w"`},
+		"none passed":    {"v string", "", `v == ""`},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			test := `import "testing"
+func TestT(t *testing.T) { n := 1; if (&T{n: &n}).A()+(&T{n: &n}).B()+(&T{}).A() != 2 { t.Error("not 2") } }
+`
+			if tt.value != "" {
+				test += "func TestX(t *testing.T) { n := 1; (&T{n: &n}).X(" + tt.value + ") }"
+			}
+			got := judged(t, fmt.Sprintf(src, tt.param, tt.cond), test)
+			if f := got["T.X"]; f == nil || f.Verdict != Confirmed {
+				t.Errorf("got %+v", f)
+			}
+		})
+	}
+}
+
 // module writes a one-package module and returns its candidates. What follows
 // a line "// file 2" in src goes into another file.
 func module(t *testing.T, src, tests string) (*scan.Index, *scan.Package, []*scan.Candidate) {
@@ -258,14 +352,14 @@ func TestArguments(t *testing.T) {
 	tests := map[string]struct{ sibling, x, call string }{
 		"none":                     {"()", "()", "p0.X()"},
 		"same name":                {"(a, b string)", "(b string)", "p0.X(p1)"},
-		"other name":               {"(a string)", "(b string)", `p0.X(*new(string))`},
+		"other name":               {"(a string)", "(b string)", `p0.X(string(amissKeptString("c0.0")))`},
 		"other name, own type":     {"(a []int)", "(b []int)", "p0.X(p1)"},
 		"two to choose from":       {"(a, b []int)", "(c []int)", "p0.X(*new([]int))"},
 		"each once":                {"(a []int)", "(a, b []int)", "p0.X(p1, *new([]int))"},
 		"unnamed":                  {"(_ []int)", "(b []int)", "p0.X(*new([]int))"},
-		"number":                   {"()", "(i int)", "p0.X(*new(int))"},
+		"number":                   {"()", "(i int)", `p0.X(int(amissKeptInt("c0.0")))`},
 		"rest":                     {"(a ...int)", "(a ...int)", "p0.X(p1...)"},
-		"no rest":                  {"()", "(k int, a ...string)", "p0.X(*new(int))"},
+		"no rest":                  {"()", "(k int, a ...string)", `p0.X(int(amissKeptInt("c0.0")))`},
 		"context":                  {"()", "(c context.Context)", "p0.X(amisspkg_context_.Background())"},
 		"reader and writer":        {"()", "(r io.Reader, w io.Writer)", "p0.X(amisspkg_io_.LimitReader(nil, 0), amisspkg_io_.Discard)"},
 		"struct":                   {"()", "(o *O)", "p0.X(new(O))"},
@@ -282,11 +376,11 @@ func TestArguments(t *testing.T) {
 				type O struct { k int }
 				type T struct { off bool; n *int }
 				` + fmt.Sprintf("func (t *T) A%s %sfunc (t *T) B%s %sfunc (t *T) X%s { *t.n++ }", tt.sibling, guard, tt.sibling, guard, tt.x)
-			_, p, cands := module(t, src, "")
+			ix, p, cands := module(t, src, "")
 			if len(cands) != 1 {
 				t.Fatalf("%d candidates", len(cands))
 			}
-			b, err := prepare(p, cands, t.TempDir())
+			b, err := prepare(ix, p, cands, t.TempDir())
 			if err != nil || len(b.tries) != 1 {
 				t.Fatalf("error %v", err)
 			}
@@ -297,7 +391,7 @@ func TestArguments(t *testing.T) {
 			if !strings.Contains(probes[0].call, tt.call+"; amissReturned() }") {
 				t.Errorf("got %s, want %s", probes[0].call, tt.call)
 			}
-			if probes[0].guessed != strings.Contains(tt.call, "*new(int)") && name != "function" {
+			if probes[0].guessed != strings.Contains(tt.call, "KeptInt") {
 				t.Errorf("made up a number: %t", probes[0].guessed)
 			}
 		})
@@ -381,7 +475,9 @@ func judged(t *testing.T, src, tests string) map[string]*Finding {
 	}
 	out := map[string]*Finding{}
 	for _, f := range fs {
-		out[f.Func.Name] = f
+		if out[f.Func.Name] == nil { // the ones that need siblings come first
+			out[f.Func.Name] = f
+		}
 	}
 
 	return out

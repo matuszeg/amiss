@@ -17,11 +17,16 @@ How often is a confirmed finding right?
 - `heldout5.txt`: a fifth, made after `heldout4` led to a change, and before
   Amiss was run on any of it. It is a broader pick than the others: more
   modules that parse, format or compute, fewer that open and close things.
+- `heldout6.txt`: a sixth, made on 2026-12-23 after Amiss learned to follow
+  causes and to use the arguments tests pass, and before it was run on any of
+  it. Nobody chose these: they are a random 400 (fixed seed) of the modules that
+  the other lists' modules require, in their latest releases, without cloud
+  service clients and other modules of a kind that is mostly generated.
 - `run.sh` runs a list and keeps every candidate with its verdict and reason.
 - `verdicts.csv`: every finding that was ever confirmed, and every undecided
   one from the set-aside lists.
 
-All lists were made on 2026-12-22 from the latest releases, by hand, from
+The other lists were made on 2026-12-22 from the latest releases, by hand, from
 well-known Go modules.
 
 **One module is withheld.** Its project has been told about a finding. Until it

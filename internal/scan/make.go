@@ -24,10 +24,28 @@ func (ix *Index) Users(p *Package, n int) []*Package {
 	return out[:min(n, len(out))]
 }
 
-// Makers lists the methods, at most n, that may make g's check true for a
-// receiver: anyone can call them without arguments, and they write what the
-// check reads. Whether they do make it true shows when they run.
-func (ix *Index) Makers(g *Guard, n int) []*Func {
+// Makers lists the methods, at most n, that may bring a receiver into the state
+// c is about: anyone can call them without arguments, and they write what the
+// check reads. Whether they do bring it there shows when they run.
+func (ix *Index) Makers(c *Candidate, n int) []*Func {
+	var out []*Func
+	if c.Cause != nil {
+		out = slices.DeleteFunc(slices.Clone(c.Cause.By), func(f *Func) bool { return !f.canMake() })
+	} else {
+		out = ix.makersOf(c.Siblings[0])
+	}
+
+	return out[:min(n, len(out))]
+}
+
+func (f *Func) canMake() bool {
+	_, pointer := types.Unalias(f.Sig.Recv().Type()).(*types.Pointer)
+
+	return pointer && f.Exposed() && f.noArguments()
+}
+
+// makersOf lists the methods that may make g's check true, most likely first.
+func (ix *Index) makersOf(g *Guard) []*Func {
 	if !slices.Equal(g.roots, []root{recvRoot}) || g.isNil {
 		return nil
 	}
@@ -36,7 +54,7 @@ func (ix *Index) Makers(g *Guard, n int) []*Func {
 	}
 	var sure, maybe []*Func
 	for _, f := range g.Func.Pkg.Funcs {
-		if f.Sig.Recv() == nil || typeName(f) != typeName(g.Func) || !f.Exposed() || !f.noArguments() {
+		if f.Sig.Recv() == nil || typeName(f) != typeName(g.Func) || !f.canMake() {
 			continue
 		}
 		switch v := ix.leaves(f, g, map[*Func]bool{}); v {
@@ -46,9 +64,8 @@ func (ix *Index) Makers(g *Guard, n int) []*Func {
 			maybe = append(maybe, f)
 		}
 	}
-	out := append(sure, maybe...)
 
-	return out[:min(n, len(out))]
+	return append(sure, maybe...)
 }
 
 func (f *Func) noArguments() bool {

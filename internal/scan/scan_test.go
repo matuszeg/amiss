@@ -30,7 +30,7 @@ func candidates(t *testing.T, pkg, src string, opt Options) map[string]string {
 	out := map[string]string{}
 	ix := NewIndex(pkgs)
 	for _, p := range pkgs {
-		for _, c := range ix.Candidates(p, opt) {
+		for _, c := range checked(ix, p, opt) {
 			got := strings.TrimSuffix(c.Siblings[0].Condition()+": "+c.Doubt, ": ")
 			if have := out[c.Func.Name]; have != "" {
 				got = have + " and " + got
@@ -40,6 +40,11 @@ func candidates(t *testing.T, pkg, src string, opt Options) map[string]string {
 	}
 
 	return out
+}
+
+// checked leaves out the candidates that need no siblings.
+func checked(ix *Index, p *Package, opt Options) []*Candidate {
+	return slices.DeleteFunc(ix.Candidates(p, opt), func(c *Candidate) bool { return c.Cause != nil })
 }
 
 const siblings = `
@@ -382,7 +387,7 @@ func TestShare(t *testing.T) {
 	} {
 		ix, pkgs := load(t, "", src)
 		var got []string
-		for _, c := range ix.Candidates(pkgs[0], Options{MinSiblings: tt.siblings, MinShare: tt.share}) {
+		for _, c := range checked(ix, pkgs[0], Options{MinSiblings: tt.siblings, MinShare: tt.share}) {
 			got = append(got, c.Func.Name)
 		}
 		if strings.Join(got, " ") != tt.want {
@@ -497,7 +502,7 @@ func TestStateOfACheck(t *testing.T) {
 				func (t *T) B() { if `+tt.head+` { return }`+use+`}
 				func (t *T) X() { `+tt.body+use+`}`)
 			got := "-"
-			for _, c := range ix.Candidates(pkgs[0], Options{MinSiblings: 2, MinShare: 0.1}) {
+			for _, c := range checked(ix, pkgs[0], Options{MinSiblings: 2, MinShare: 0.1}) {
 				if c.Func.Name == "T.X" {
 					got = c.Doubt
 				}
@@ -564,7 +569,7 @@ func TestSorting(t *testing.T) {
 		}
 		ix, pkgs := load(t, "", src)
 		var got []string
-		for _, c := range ix.Candidates(pkgs[0], Options{MinSiblings: 2, MinShare: 0.5}) {
+		for _, c := range checked(ix, pkgs[0], Options{MinSiblings: 2, MinShare: 0.5}) {
 			got = append(got, c.Func.Name)
 		}
 		if strings.Join(got, " ") != want {

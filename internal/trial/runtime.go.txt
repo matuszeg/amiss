@@ -3,6 +3,7 @@ package PACKAGE
 import (
 	amissos "os"
 	amissruntime "runtime"
+	amissstrconv "strconv"
 	amissstrings "strings"
 	amisssync "sync"
 	amissatomic "sync/atomic"
@@ -16,6 +17,7 @@ var (
 	amissMaker  = amissos.Getenv("AMISS_MAKER")
 	amissOut    = amissos.Getenv("AMISS_OUT")
 	amissTrace  = amissos.Getenv("AMISS_TRACE") != ""
+	amissArgs   = amissReadArgs()
 	amissMu     amisssync.Mutex
 	amissSeen   = map[string]bool{}
 	amissHits   = map[string]int{}
@@ -202,6 +204,93 @@ func amissError(err error) {
 		return
 	}
 	amissLog("error\t" + amissText(err))
+}
+
+// amissKeeping reports whether this run is one that notes values.
+func amissKeeping() bool { return amissTrace }
+
+// amissKeep notes a plain value that a test passes to a function, once and
+// unless it is zero, so that a later run can call the function with it.
+func amissKeepString(id, v string) {
+	if v == "" || len(v) > 4096 {
+		return
+	}
+	amissMu.Lock()
+	defer amissMu.Unlock()
+	if !amissSeen["arg "+id] {
+		amissSeen["arg "+id] = true
+		amissLog("arg\t" + id + "\t" + amissstrconv.Quote(v))
+	}
+}
+
+func amissKeepBool(id string, v bool) {
+	if v {
+		amissKeepString(id, "true")
+	}
+}
+
+func amissKeepInt(id string, v int64) {
+	if v != 0 {
+		amissKeepString(id, amissstrconv.FormatInt(v, 10))
+	}
+}
+
+func amissKeepUint(id string, v uint64) {
+	if v != 0 {
+		amissKeepString(id, amissstrconv.FormatUint(v, 10))
+	}
+}
+
+func amissKeepFloat(id string, v float64) {
+	if v != 0 {
+		amissKeepString(id, amissstrconv.FormatFloat(v, 'g', -1, 64))
+	}
+}
+
+// amissKept gives back such a value, or zero if no test passed one.
+func amissKeptString(id string) string { return amissArgs[id] }
+
+func amissKeptBool(id string) bool { return amissArgs[id] == "true" }
+
+func amissKeptInt(id string) int64 {
+	n, _ := amissstrconv.ParseInt(amissArgs[id], 10, 64)
+	return n
+}
+
+func amissKeptUint(id string) uint64 {
+	n, _ := amissstrconv.ParseUint(amissArgs[id], 10, 64)
+	return n
+}
+
+func amissKeptFloat(id string) float64 {
+	n, _ := amissstrconv.ParseFloat(amissArgs[id], 64)
+	return n
+}
+
+func amissReadArgs() map[string]string {
+	out := map[string]string{}
+	f, err := amissos.Open(amissos.Getenv("AMISS_ARGS"))
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	var all []byte
+	b := make([]byte, 4096)
+	for {
+		n, err := f.Read(b)
+		all = append(all, b[:n]...)
+		if err != nil {
+			break
+		}
+	}
+	for _, line := range amissstrings.Split(string(all), "\n") {
+		if i := amissstrings.Index(line, "\t"); i > 0 {
+			if v, err := amissstrconv.Unquote(line[i+1:]); err == nil {
+				out[line[:i]] = v
+			}
+		}
+	}
+	return out
 }
 
 func amissText(v interface{}) (s string) {

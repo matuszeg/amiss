@@ -62,7 +62,7 @@ func (b *bench) run(ctx context.Context, sw switches, limit time.Duration) (resu
 	cmd.Dir = b.host.Dir
 	cmd.Env = append(os.Environ(),
 		"AMISS_ON="+sw.on, "AMISS_PROBE="+sw.probe,
-		"AMISS_STATE="+strconv.FormatBool(sw.state), "AMISS_OUT="+log, "AMISS_MAKER="+sw.maker)
+		"AMISS_STATE="+strconv.FormatBool(sw.state), "AMISS_OUT="+log, "AMISS_MAKER="+sw.maker, "AMISS_ARGS="+b.argsFile())
 	if sw.trace {
 		cmd.Env = append(cmd.Env, "AMISS_TRACE=1")
 	}
@@ -113,6 +113,21 @@ func (b *bench) run(ctx context.Context, sw switches, limit time.Duration) (resu
 
 // reach lists, for each edit, the tests that get to it, quickest first.
 type reach map[string][]string
+
+// keepArgs writes down the first value that is not zero a traced run noted for
+// each argument, for later runs to use.
+func (b *bench) keepArgs(events [][]string) error {
+	seen := map[string]bool{}
+	var out strings.Builder
+	for _, e := range events {
+		if len(e) == 3 && e[0] == "arg" && !seen[e[1]] {
+			seen[e[1]] = true
+			out.WriteString(e[1] + "\t" + e[2] + "\n")
+		}
+	}
+
+	return os.WriteFile(b.argsFile(), []byte(out.String()), 0o600)
+}
 
 // trace turns the events of a traced run into a reach. times holds the
 // binary's tests; an edit reached outside a test's own goroutine counts as

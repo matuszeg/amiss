@@ -86,7 +86,7 @@ func Package(ctx context.Context, ix *scan.Index, p *scan.Package, cands []*scan
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	b, err := prepare(p, cands, dir)
+	b, err := prepare(ix, p, cands, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -96,15 +96,15 @@ func Package(ctx context.Context, ix *scan.Index, p *scan.Package, cands []*scan
 	}
 	out := make([]*Finding, 0, len(b.tries))
 	// The strongest candidates come first, in case the run is cut short.
-	slices.SortStableFunc(b.tries, func(a, b *Try) int { return cmp.Compare(min(1, len(a.Doubt)), min(1, len(b.Doubt))) })
+	slices.SortStableFunc(b.tries, func(a, b *Try) int { return cmp.Compare(a.rank(), b.rank()) })
 	for _, t := range b.tries {
 		if !opt.Probe {
-			t.probes, t.noProbe = nil, "it was not called, because of -probe=false"
+			t.probes, t.self, t.noProbe = nil, nil, "it was not called, because of -probe=false"
 		} else if call := ix.Exits(t.Func); call != "" {
-			t.probes, t.noProbe = nil, "it was not called, because it can call "+call
+			t.probes, t.self, t.noProbe = nil, nil, "it was not called, because it can call "+call
 		}
 		if len(t.probes) > 0 {
-			t.makers = slices.DeleteFunc(ix.Makers(t.Siblings[0], maxMakers), func(m *scan.Func) bool { return ix.Exits(m) != "" })
+			t.makers = slices.DeleteFunc(ix.Makers(t.Candidate, maxMakers), func(m *scan.Func) bool { return ix.Exits(m) != "" })
 		}
 		out = append(out, &Finding{Try: t, Verdict: Unknown, Reason: "interrupted"})
 	}
@@ -126,6 +126,11 @@ func Package(ctx context.Context, ix *scan.Index, p *scan.Package, cands []*scan
 			return halves(ctx, ix, p, cands, opt)
 		}
 		for _, f := range open {
+			if i := slices.IndexFunc(out, func(g *Finding) bool { return f.Cause != nil && g.Func == f.Func && g.Verdict == Confirmed }); i >= 0 {
+				f.Verdict, f.Reason = Dropped, "it already crashes without "+strconv.Quote(out[i].Check())
+
+				continue
+			}
 			if j == nil {
 				if i == 0 {
 					f.Reason = why
@@ -144,6 +149,21 @@ func Package(ctx context.Context, ix *scan.Index, p *scan.Package, cands []*scan
 	merge(out)
 
 	return out, nil
+}
+
+// rank puts weak candidates after the others, and last the ones that need no
+// siblings: many of those are functions that already had their turn.
+func (t *Try) rank() int {
+	switch {
+	case t.Cause != nil && len(t.Cause.Handled) == 0:
+		return 3
+	case t.Cause != nil:
+		return 2
+	case t.Doubt != "":
+		return 1
+	}
+
+	return 0
 }
 
 func halves(ctx context.Context, ix *scan.Index, p *scan.Package, cands []*scan.Candidate, opt Options) ([]*Finding, error) {
@@ -247,7 +267,7 @@ func merge(fs []*Finding) {
 	inside := func(a, b *Finding) bool {
 		own, _, _ := strings.Cut(b.Harm.Frames[len(b.Harm.Frames)-1], "|")
 
-		return a.Siblings[0].Key == b.Siblings[0].Key && a.Harm.site() == b.Harm.site() &&
+		return (a.Key() == b.Key() || a.Cause != nil) && a.Harm.site() == b.Harm.site() &&
 			slices.ContainsFunc(a.Harm.Frames, func(f string) bool { return strings.HasPrefix(f, own+"|") })
 	}
 	for i, f := range fs {
@@ -256,7 +276,7 @@ func merge(fs []*Finding) {
 		}
 		for _, g := range fs[:i] {
 			if confirmed(g) && g.Func == f.Func && g.Harm.site() == f.Harm.site() {
-				f.Verdict, f.Reason = Dropped, "same crash as without "+strconv.Quote(g.Siblings[0].Condition())
+				f.Verdict, f.Reason = Dropped, "same crash as without "+strconv.Quote(g.Check())
 
 				break
 			}
@@ -320,6 +340,9 @@ func (j *judge) baseline(ctx context.Context) (string, error) {
 				}
 			}
 			j.reach = trace(r.events, j.times)
+			if err := j.keepArgs(r.events); err != nil {
+				return "", err
+			}
 
 			break
 		}
@@ -393,6 +416,9 @@ func (j *judge) judge(ctx context.Context, t *Try) (*Finding, error) {
 	if f.Harm == nil && f.noProbe != "" {
 		return drop(Unknown, f.noProbe)
 	}
+	if f.Harm == nil && t.Cause != nil {
+		return drop(Dropped, "it does no harm in that state")
+	}
 	for i, g := range t.Siblings {
 		// A crash stands on its own; do not search every sibling for more.
 		if j.drops[g] == "" || f.Harm != nil && i >= 3 {
@@ -421,7 +447,11 @@ func (j *judge) judge(ctx context.Context, t *Try) (*Finding, error) {
 	switch {
 	case f.Harm != nil && !t.Func.Exposed():
 		return drop(Undecided, "only this package can call it, and may never do so in that state")
-	case f.Harm != nil && (t.Siblings[0].IsNil() || f.Harm.onNil):
+	case f.Harm != nil && t.Cause != nil && len(t.Cause.Handled) == 0:
+		return drop(Undecided, "no other function reckons with that state, so using the value then may be the caller's mistake")
+	case f.Harm != nil && t.Cause != nil && f.Harm.Made == "":
+		return drop(Undecided, "the field may be nil because the test never set it")
+	case f.Harm != nil && (t.Cause == nil && t.Siblings[0].IsNil() || f.Harm.onNil):
 		return drop(Undecided, "it only crashes when handed nil, which may be the caller's mistake")
 	case f.Harm != nil:
 		return drop(Confirmed, "")
@@ -513,8 +543,7 @@ func (j *judge) probe(ctx context.Context, f *Finding) (bool, error) {
 
 		return true, nil
 	}
-	normal, _ := quick(j.reach["false"+f.id], j.times)
-	bad, sw, made, err := j.badState(ctx, f.Try, normal)
+	bad, sw, made, err := j.badState(ctx, f.Try)
 	if err != nil {
 		return false, err
 	}
@@ -554,12 +583,16 @@ func (j *judge) probe(ctx context.Context, f *Finding) (bool, error) {
 
 		return false, nil
 	}
+	if len(j.normal(sw.probe)) == 0 && len(j.normal(f.id+self)) > 0 {
+		sw.probe = f.id + self // only its own tests call it on a normal value
+	}
+	normal := j.normal(sw.probe)
 	if len(normal) == 0 {
 		f.noProbe = "no test calls a sibling in a normal state"
 
 		return false, nil
 	}
-	good, err := j.run(ctx, switches{probe: f.id, state: false, tests: normal}, j.limit)
+	good, err := j.run(ctx, switches{probe: sw.probe, state: false, tests: normal}, j.limit)
 	if err != nil {
 		return false, err
 	}
@@ -586,30 +619,73 @@ func (j *judge) probe(ctx context.Context, f *Finding) (bool, error) {
 	return false, nil
 }
 
+// normal lists quick tests in which the candidate can be called on a value in a
+// normal state.
+func (j *judge) normal(probe string) []string {
+	tests, _ := quick(j.reach["false"+probe], j.times)
+
+	return tests
+}
+
 // badState calls the function in the state the check is for: on a value that a
 // test brought there or else, on a normal one, after calling a method that does.
 // It returns that run, how to repeat it, and the method.
-func (j *judge) badState(ctx context.Context, t *Try, normal []string) (result, switches, string, error) {
-	tests, _ := quick(j.reach["true"+t.id], j.times)
-	sw := switches{probe: t.id, state: true, tests: tests}
-	if len(tests) > 0 {
+//
+// A function that did no harm with arguments made up gets a second chance with
+// the ones its own tests pass, if there is a method to bring the value into the
+// state between the test's call and this one.
+func (j *judge) badState(ctx context.Context, t *Try) (result, switches, string, error) {
+	var (
+		first     result
+		firstWith switches
+		firstMade string
+	)
+	try := func(sw switches, made string) (bool, error) {
+		if len(sw.tests) == 0 {
+			return false, nil
+		}
 		r, err := j.run(ctx, sw, j.limit)
-		if err != nil || len(r.events) > 0 {
-			return r, sw, "", err
+		if err != nil || len(r.events) == 0 {
+			return false, err
+		}
+		if len(first.events) == 0 || harmOf(r) != nil {
+			first, firstWith, firstMade = r, sw, made
+		}
+
+		return !t.madeUp() || harmOf(first) != nil || count(first, "returned") == 0, nil
+	}
+	fromTest := func() (bool, error) {
+		tests, _ := quick(j.reach["true"+t.id], j.times)
+
+		return try(switches{probe: t.id, state: true, tests: tests}, "")
+	}
+	// Only a call shows that a method is why the field is nil: in a value that a
+	// test made it may never have been set.
+	later := t.Cause != nil
+	var done bool
+	var err error
+	if !later {
+		done, err = fromTest()
+	}
+	for _, id := range []string{t.id + self, t.id} {
+		for i, m := range t.makers {
+			if err != nil || done || id == t.id && len(first.events) > 0 {
+				return first, firstWith, firstMade, err
+			}
+			done, err = try(switches{probe: id, maker: strconv.Itoa(i), tests: j.normal(id)}, m.Name)
 		}
 	}
-	if len(normal) == 0 {
-		return result{}, sw, "", nil
-	}
-	for i, m := range t.makers {
-		sw = switches{probe: t.id, maker: strconv.Itoa(i), tests: normal}
-		r, err := j.run(ctx, sw, j.limit)
-		if err != nil || len(r.events) > 0 {
-			return r, sw, m.Name, err
-		}
+	if err == nil && later && len(first.events) == 0 {
+		_, err = fromTest()
 	}
 
-	return result{}, sw, "", nil
+	return first, firstWith, firstMade, err
+}
+
+// madeUp reports whether any call of the candidate has an argument that no test
+// passed.
+func (t *Try) madeUp() bool {
+	return slices.ContainsFunc(t.probes, func(p probe) bool { return p.madeUp })
 }
 
 // cured reports whether the function, in a run with the check added, was called
