@@ -180,6 +180,22 @@ func TestCandidates(t *testing.T) {
 			func (t *T) V() int { return *t.n }
 			func (t *T) W() int { return *t.n }`, nil,
 		},
+		"a private helper is one more next to half": {
+			"lib", `func (t *T) X() int { return *t.n + t.p() }
+			func (t *T) Y() int { return *t.n }
+			func (t *T) Z() int { return *t.n }
+			func (t *T) V() int { return *t.n }
+			func (t *T) p() int { return *t.n }`,
+			map[string]string{"T.X": "t.off", "T.Y": "t.off", "T.Z": "t.off", "T.V": "t.off"},
+		},
+		"a doubtful function has no vote": {
+			"lib", `func (t *T) X() int { return *t.n }
+			func (t *T) Y() int { return *t.n }
+			func (t *T) Z() int { return *t.n }
+			func (t *T) V() int { return *t.n }
+			func (t *T) W() { t.off = false; t.n = new(int) }`,
+			map[string]string{"T.X": "t.off", "T.Y": "t.off", "T.Z": "t.off", "T.V": "t.off"},
+		},
 		"called in main": {
 			"main", `func (t *T) X() int { return *t.n }
 			func main() { println((&T{}).X()) }`,
