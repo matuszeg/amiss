@@ -256,6 +256,19 @@ func TestT(t *testing.T) { if New().A()+New().C()+New().B() != 3 || none.A()+non
 	if f := got["T.Get"]; f == nil || f.Verdict != Undecided || !strings.Contains(f.Reason, "only this package can name") {
 		t.Errorf("a value of the package's own: got %+v", f)
 	}
+	// The caller made the value, and its state cannot be seen from here.
+	got = judged(t, closing+`
+type u struct { off bool; n *int }
+type I interface { A() int }
+func (v *u) A() int { if v.off { return 0 }; return *v.n }
+func (v *u) B() int { if v.off { return 0 }; return *v.n }
+func (v *u) x() int { return *v.n }
+func Y() int { n := 1; v := &u{n: &n}; return v.x() }
+`, `import "testing"
+func TestT(t *testing.T) { n := 1; if (&u{n: &n}).A()+(&u{n: &n}).B()+(&u{off: true}).A()+Y() != 3 { t.Error("not 3") } }`)
+	if f := got["u.x"]; f == nil || f.Verdict != Undecided || f.Harm == nil {
+		t.Errorf("a value of the caller's own: got %+v", f)
+	}
 	// Reading a nil map does no harm.
 	got = judged(t, `
 type T struct { m map[string]int }

@@ -478,6 +478,8 @@ func (j *judge) judge(ctx context.Context, t *Try) (*Finding, error) {
 	switch {
 	case f.Harm != nil && !t.Func.Exposed():
 		return drop(Undecided, "only this package can call it, and may never do so in that state")
+	case f.Harm != nil && t.Doubt == scan.CallersOwn:
+		return drop(Undecided, t.Doubt)
 	case f.Harm != nil && t.Cause == nil && t.Siblings[0].IsOwn():
 		return drop(Undecided, "the check is about one value that only this package can name")
 	case f.Harm != nil && t.Cause != nil && !t.Cause.Usual && len(t.Cause.Handled) > 0:

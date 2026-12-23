@@ -122,7 +122,14 @@ func TestCandidates(t *testing.T) {
 		"caller has its own value": {
 			"lib", `func (t *T) x() int { return *t.n }
 			func Y() int { t := &T{n: new(int)}; return t.x() }`,
-			map[string]string{"T.x": "t.off: " + CallersCheck},
+			map[string]string{"T.x": "t.off: " + CallersOwn},
+		},
+		"one caller checks, one has its own value": {
+			"lib", `func (t *T) x() int { return *t.n }
+			func (t *T) y() int { return t.x() }
+			func (t *T) Z() int { if t.off { return 0 }; return t.x() }
+			func Y() int { t := &T{n: new(int)}; return t.y() }`,
+			map[string]string{"T.x": "t.off: " + CallersOwn, "T.y": "t.off: " + CallersOwn},
 		},
 		"called by itself only": {
 			"lib", `func (t *T) x() int { return t.x() + *t.n }`, map[string]string{"T.x": "t.off: " + CallersCheck},
@@ -161,7 +168,7 @@ func TestCandidates(t *testing.T) {
 		"called in main": {
 			"main", `func (t *T) X() int { return *t.n }
 			func main() { println((&T{}).X()) }`,
-			map[string]string{"T.X": "t.off: " + CallersCheck},
+			map[string]string{"T.X": "t.off: " + CallersOwn},
 		},
 		"caller does not check": {
 			"lib", `func (t *T) x() int { return *t.n }
