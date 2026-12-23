@@ -117,8 +117,7 @@ confirmed 15 findings: 14 are genuine crashes, 11 of them worth fixing. One was 
 false alarm, whose cause is fixed. As it is now, on 400 others, it confirmed 4,
 all genuine crashes, 3 of them worth fixing. So expect few findings, and take
 the ones you get seriously.
-[The study](study/README.md) lists them all, except those of one module whose
-project was told about a finding first.
+[The study](study/README.md) lists them all.
 
 ## Before you run it
 
