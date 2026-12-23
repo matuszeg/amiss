@@ -165,6 +165,21 @@ func TestCandidates(t *testing.T) {
 			func (w *W) Y() int { return *w.n }`,
 			map[string]string{"W.X": "w.off: it does not use what the check protects", "W.Y": "w.off"},
 		},
+		"private helpers have no vote": {
+			"lib", `func (t *T) X() int { return t.p() + t.q() + t.r() + t.s2() + *t.n }
+			func (t *T) s2() int { return *t.n }
+			func (t *T) p() int { return *t.n }
+			func (t *T) q() int { return *t.n }
+			func (t *T) r() int { return *t.n }`,
+			map[string]string{"T.X": "t.off", "T.p": "t.off", "T.q": "t.off", "T.r": "t.off", "T.s2": "t.off"},
+		},
+		"public functions outvote the check": {
+			"lib", `func (t *T) X() int { return *t.n }
+			func (t *T) Y() int { return *t.n }
+			func (t *T) Z() int { return *t.n }
+			func (t *T) V() int { return *t.n }
+			func (t *T) W() int { return *t.n }`, nil,
+		},
 		"called in main": {
 			"main", `func (t *T) X() int { return *t.n }
 			func main() { println((&T{}).X()) }`,
