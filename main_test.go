@@ -99,6 +99,18 @@ func TestVerdicts(t *testing.T) {
 	}
 }
 
+// The same functions lack a look at what Close sets to nil.
+func TestCauses(t *testing.T) {
+	var out, errs bytes.Buffer
+	run(t.Context(), []string{"-C", "testdata/store"}, &out, &errs)
+	for _, name := range []string{"Size", "Wait", "Info", "Double"} {
+		want := ": confirmed: Store." + name + ` does not check "s.data == nil"; Store.data is nil after Store.Close, and 11 of 20 functions look out for that`
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("no %q in\n%s%s", want, out.String(), errs.String())
+		}
+	}
+}
+
 func TestSameResultTwice(t *testing.T) {
 	var a, b bytes.Buffer
 	run(t.Context(), []string{"-all", "-C", "testdata/store"}, &a, os.Stderr)

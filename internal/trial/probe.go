@@ -11,32 +11,49 @@ import (
 )
 
 // findProbes prepares a call to the candidate from each sibling that has the
-// receiver and arguments for it.
-func (t *Try) findProbes(check *checker) {
+// receiver and arguments for it or, with a cause, from the hosts.
+func (t *Try) findProbes(check *checker, hosts []*scan.Func) {
 	f := t.Func
 	if f.Sig.TypeParams() != nil {
 		t.noProbe = "it has type parameters of its own"
 
 		return
 	}
-	for _, g := range t.Siblings {
-		pr, ok := newProbe(g, f)
-		if !ok {
-			continue
-		}
-		hook := hookEdit(g, []hook{{id: t.id, call: "amissCall(" + pr.args + ")"}})
-		if check.compiles([]edit{hook}, callFile(f.Pkg, "func amissCall"+pr.call)) {
+	works := func(pr probe) bool {
+		hook := hookEdit(pr.site, []hook{{id: t.id, call: "amissCall(" + pr.args + ")"}})
+
+		return check.compiles([]edit{hook}, callFile(f.Pkg, "func amissCall"+pr.call))
+	}
+	add := func(s site, roots map[int]int) {
+		if pr, ok := newProbe(t.id, s, f, roots); ok && works(pr) {
 			t.probes = append(t.probes, pr)
 		}
 	}
+	for _, g := range t.Siblings {
+		add(siteOf(g.Func, g.IfText(), g), g.Roots(f))
+	}
+	if t.Cause != nil {
+		for _, h := range hosts {
+			add(siteOf(h, "if ("+t.Cause.Cond(h)+")", nil), map[int]int{-1: -1})
+		}
+	}
+	if f.Sig.Recv() != nil {
+		pr, ok := newProbe(t.id, siteOf(f, t.Paste.If, nil), f, map[int]int{-1: -1})
+		if ok && works(pr) {
+			t.self = &pr
+		}
+	}
 	if len(t.probes) == 0 {
-		t.noProbe = "no sibling has the values to call it with"
+		t.noProbe = "no similar function has the values to call it with"
 	}
 }
 
-func newProbe(g *scan.Guard, f *scan.Func) (probe, bool) {
-	from, sig := g.Func.Sig, f.Sig
-	roots := g.Roots(f)
+// newProbe writes the call of f at s.
+//
+// roots maps the receiver and parameters of s that must be passed on to those
+// of f, by index, with -1 for the receiver.
+func newProbe(id string, s site, f *scan.Func, roots map[int]int) (probe, bool) {
+	from, sig := s.fn.Sig, f.Sig
 	if from.TypeParams() != nil || roots == nil {
 		return probe{}, false
 	}
@@ -77,7 +94,7 @@ func newProbe(g *scan.Guard, f *scan.Func) (probe, bool) {
 		back[b] = a
 	}
 	taken := map[int]bool{}
-	guessed := false
+	guessed, madeUp := false, false
 	values := make([]string, 0, sig.Params().Len())
 	for i := range sig.Params().Len() {
 		want := sig.Params().At(i)
@@ -94,13 +111,18 @@ func newProbe(g *scan.Guard, f *scan.Func) (probe, bool) {
 
 			continue
 		}
+		madeUp = true
 		if last {
 			continue
 		}
 		if b, ok := want.Type().Underlying().(*types.Basic); ok && b.Info()&types.IsInteger != 0 {
 			guessed = true
 		}
-		values = append(values, makeUp(want.Type(), spell))
+		if _, how := plain(want.Type()); how != "" && usableVar(want) {
+			values = append(values, fmt.Sprintf("%s(amissKept%s(%q))", spell(want.Type()), how, argID(id, i)))
+		} else {
+			values = append(values, makeUp(want.Type(), spell))
+		}
 	}
 	call += "(" + strings.Join(values, ", ") + ")"
 
@@ -119,9 +141,58 @@ func newProbe(g *scan.Guard, f *scan.Func) (probe, bool) {
 	body += callAndReport(call, sig.Results())
 
 	return probe{
-		guard: g, guessed: guessed, args: strings.Join(args, ", "), recv: recv, head: head,
+		site: s, guessed: guessed, madeUp: madeUp, args: strings.Join(args, ", "), recv: recv, head: head,
 		call: fmt.Sprintf("%s(%s) { %s }", typeParams, strings.Join(params, ", "), body),
 	}, true
+}
+
+// argID names one argument of a candidate.
+func argID(id string, i int) string { return id + "." + strconv.Itoa(i) }
+
+// plain says how a value of type t is noted when a test passes it, to call the
+// function with it in another run: the type to convert it to first, and the
+// name of its kind. Only what is a value and nothing more can be kept.
+func plain(t types.Type) (string, string) {
+	if _, ok := types.Unalias(t).(*types.TypeParam); ok {
+		return "", ""
+	}
+	if s, ok := t.Underlying().(*types.Slice); ok && types.Identical(s.Elem(), types.Typ[types.Byte]) {
+		return "string", "String"
+	}
+	b, ok := t.Underlying().(*types.Basic)
+	switch {
+	case !ok || b.Kind() == types.UnsafePointer || b.Kind() == types.Uintptr:
+		return "", ""
+	case b.Info()&types.IsString != 0:
+		return "string", "String"
+	case b.Info()&types.IsBoolean != 0:
+		return "bool", "Bool"
+	case b.Info()&types.IsUnsigned != 0:
+		return "uint64", "Uint"
+	case b.Info()&types.IsInteger != 0:
+		return "int64", "Int"
+	case b.Info()&types.IsFloat != 0:
+		return "float64", "Float"
+	}
+
+	return "", ""
+}
+
+// keepEdit notes the plain arguments a test passes to the candidate.
+func keepEdit(id string, f *scan.Func) []edit {
+	var b strings.Builder
+	for i := range f.Sig.Params().Len() {
+		v := f.Sig.Params().At(i)
+		if to, how := plain(v.Type()); how != "" && usableVar(v) {
+			fmt.Fprintf(&b, " amissKeep%s(%q, %s(%s));", how, argID(id, i), to, v.Name())
+		}
+	}
+	if b.Len() == 0 {
+		return nil
+	}
+	at := f.Pkg.Offset(f.Decl.Body.Lbrace) + 1
+
+	return []edit{{f.File, at, at, " if amissKeeping() {" + b.String() + " }; "}}
 }
 
 // canBeNothing reports whether nil in place of a t stands for no value at all.
@@ -161,14 +232,25 @@ func declare(list *types.TypeParamList, spell func(types.Type) string) string {
 	return "[" + strings.Join(out, ", ") + "]"
 }
 
-// makeCall declares a function that calls m on the probe's receiver.
-func (pr probe) makeCall(m *scan.Func) string {
+// makeCall declares a function that calls m on the probe's receiver, and notes
+// how to put back the fields that m changes.
+func (pr probe) makeCall(m *scan.Func, fields []string) string {
 	arg := ""
 	if m.NeedsContext() {
 		arg = aliasOf("context") + ".Background()"
 	}
 
-	return pr.head + " { p0." + m.Method() + "(" + arg + ") }"
+	undo := ""
+	if len(fields) > 0 {
+		var save, back strings.Builder
+		for i, f := range slices.Compact(slices.Sorted(slices.Values(fields))) {
+			fmt.Fprintf(&save, "at%d := &p0.%s; old%d := *at%d; ", i, f, i, i)
+			fmt.Fprintf(&back, "*at%d = old%d; ", i, i)
+		}
+		undo = save.String() + "amissUndo = func() { " + back.String() + "}; "
+	}
+
+	return pr.head + " { " + undo + "p0." + m.Method() + "(" + arg + ") }"
 }
 
 // callAndReport writes the call and a report of how it returned. What it

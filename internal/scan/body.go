@@ -27,6 +27,7 @@ func collect(p *Package) {
 				ID: obj.FullName(), Name: decl.Name.Name, Pkg: p, File: pos.Filename, Line: pos.Line,
 				Decl: decl, Sig: obj.Signature(), exported: decl.Name.IsExported(),
 				uses: map[place]bool{}, tests: map[place]bool{}, writes: map[place]ast.Expr{},
+				reads: map[place]bool{}, nils: map[place]bool{}, sets: map[place]bool{}, nilTests: map[place]bool{},
 			}
 			if r := f.Sig.Recv(); r != nil {
 				if n := named(r.Type()); n != nil {
@@ -43,6 +44,7 @@ func collect(p *Package) {
 func (f *Func) read() {
 	info := f.Pkg.TypesInfo
 	stored := map[ast.Expr]bool{} // targets of plain stores, which are not reads
+	compared := map[ast.Expr]bool{}
 	var visit func(n ast.Node, deciding bool)
 	children := func(n ast.Node, deciding bool) {
 		ast.Inspect(n, func(c ast.Node) bool {
@@ -58,6 +60,12 @@ func (f *Func) read() {
 		if e, ok := n.(ast.Expr); ok {
 			if p, ok := f.placeOf(info, e); ok {
 				f.uses[p] = true
+				if !stored[e] && !compared[e] {
+					f.reads[p] = true
+				}
+				if i := strings.LastIndex(p.path, "."); stored[e] && i > 0 {
+					f.reads[place{p.root, p.path[:i]}] = true
+				}
 				if !stored[e] && (deciding || isFlag(info.TypeOf(e))) {
 					f.tests[p] = true
 				}
@@ -84,10 +92,16 @@ func (f *Func) read() {
 					continue
 				}
 				stored[l] = true
+				f.writes[p] = nil
 				if len(x.Lhs) == len(x.Rhs) {
 					f.writes[p] = x.Rhs[i]
+				}
+				delete(f.nils, p)
+				delete(f.sets, p)
+				if v := f.writes[p]; v != nil && info.Types[v].IsNil() {
+					f.nils[p] = true
 				} else {
-					f.writes[p] = nil
+					f.sets[p] = true
 				}
 			}
 			children(x, false)
@@ -138,6 +152,12 @@ func (f *Func) read() {
 			}
 			visit(x.Body, false)
 		case *ast.BinaryExpr:
+			for e, other := range map[ast.Expr]ast.Expr{x.X: x.Y, x.Y: x.X} {
+				if p, ok := f.placeOf(info, e); ok && info.Types[other].IsNil() {
+					f.nilTests[p] = true
+					compared[e] = true
+				}
+			}
 			switch x.Op {
 			case token.LAND, token.LOR, token.EQL, token.NEQ, token.LSS, token.GTR, token.LEQ, token.GEQ:
 				deciding = true

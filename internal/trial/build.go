@@ -41,27 +41,51 @@ type edit struct {
 type Try struct {
 	*scan.Candidate
 
-	// Donor is the sibling whose check was pasted.
-	Donor *scan.Guard
-	// Paste is that check, rewritten for the function that lacks it.
+	// Paste is the check of a sibling, or one made for the cause, rewritten for the function that lacks it.
 	Paste scan.Paste
 
 	id      string
 	paste   []edit
+	keep    []edit // notes what tests pass to the function
 	probes  []probe
+	self    *probe       // called by its own tests, with their arguments
+	undo    [][]string   // for each maker, the fields to put back
 	makers  []*scan.Func // methods that may bring a value into the bad state
 	noProbe string       // why the function cannot be called by the tool
 }
 
-// probe is a place in a sibling where the candidate can be called.
+// site is a function in which the candidate can be called, on the values that a
+// test passed to that function.
+type site struct {
+	fn *scan.Func
+	// bad is an if statement without its body: is the value in the bad state?
+	bad string
+	// others are the same for the function's other checks.
+	others []string
+}
+
+func siteOf(f *scan.Func, bad string, own *scan.Guard) site {
+	s := site{fn: f, bad: bad}
+	for _, o := range f.Guards {
+		if text := o.IfText(); o != own && text != bad {
+			s.others = append(s.others, text)
+		}
+	}
+
+	return s
+}
+
+// probe is the call of a candidate at one site.
 type probe struct {
-	guard *scan.Guard
-	call  string // type parameters, parameters and body of the call
-	recv  string // the receiver's name, if the call has one
-	head  string // type parameters and receiver, to declare another call on it
-	args  string
+	site site
+	call string // type parameters, parameters and body of the call
+	recv string // the receiver's name, if the call has one
+	head string // type parameters and receiver, to declare another call on it
+	args string
 	// guessed is set when a number was made up: it may be no valid index.
 	guessed bool
+	// madeUp is set when any argument was.
+	madeUp bool
 }
 
 // bench is a package's test binary with every edit of every candidate in it,
@@ -79,9 +103,12 @@ type bench struct {
 	verbose io.Writer // nil, or where to log each run
 }
 
+// maxHosts is how many methods watch for the state a cause brings about.
+const maxHosts = 8
+
 // prepare rewrites the candidates' package in memory and leaves out every edit
 // that does not compile.
-func prepare(p *scan.Package, cands []*scan.Candidate, dir string) (*bench, error) {
+func prepare(ix *scan.Index, p *scan.Package, cands []*scan.Candidate, dir string) (*bench, error) {
 	b := &bench{pkg: p, host: p, drops: map[*scan.Guard]string{}, dir: dir}
 	check, err := newChecker(p)
 	if err != nil {
@@ -89,23 +116,26 @@ func prepare(p *scan.Package, cands []*scan.Candidate, dir string) (*bench, erro
 	}
 	for _, c := range cands {
 		t := &Try{Candidate: c, id: "c" + strconv.Itoa(len(b.tries))}
-		for _, g := range c.Siblings {
-			paste, ok := g.PasteInto(c.Func)
-			if !ok {
-				continue
-			}
+		for _, paste := range pastes(c) {
 			edits := pasteEdits(c.Func, paste, t.id)
 			imports := importEdits(p, map[string][]string{c.Func.File: slices.Clone(paste.Imports)})
 			if check.compiles(append(imports, edits...), "") {
-				t.Donor, t.Paste, t.paste = g, paste, edits
+				t.Paste, t.paste = paste, edits
 
 				break
 			}
 		}
-		if t.Donor == nil {
+		if t.paste == nil {
 			continue
 		}
-		t.findProbes(check)
+		var hosts []*scan.Func
+		if c.Cause != nil {
+			hosts = ix.Hosts(c.Func, c.Cause, maxHosts)
+		}
+		t.findProbes(check, hosts)
+		if keep := keepEdit(t.id, c.Func); t.madeUp() && check.compiles(keep, "") {
+			t.keep = keep
+		}
 		for _, g := range c.Siblings {
 			if b.drops[g] == "" && check.compiles([]edit{dropEdit(g, "d")}, "") {
 				b.drops[g] = "d" + strconv.Itoa(len(b.drops))
@@ -115,6 +145,21 @@ func prepare(p *scan.Package, cands []*scan.Candidate, dir string) (*bench, erro
 	}
 
 	return b, nil
+}
+
+// pastes lists the checks to try to add, best first.
+func pastes(c *scan.Candidate) []scan.Paste {
+	if c.Cause != nil {
+		return c.Cause.Pastes(c.Func)
+	}
+	var out []scan.Paste
+	for _, g := range c.Siblings {
+		if p, ok := g.PasteInto(c.Func); ok {
+			out = append(out, p)
+		}
+	}
+
+	return out
 }
 
 func pasteEdits(f *scan.Func, p scan.Paste, id string) []edit {
@@ -193,8 +238,20 @@ const stubs = `
 func amissOn(id string) bool { return false }
 func amissProbe(ids string, holds func() string, call, bring func(string)) {}
 func amissReturned() {}
+var amissUndo func()
 func amissNil() {}
 func amissError(err error) {}
+func amissKeeping() bool { return false }
+func amissKeepString(id, v string) {}
+func amissKeepBool(id string, v bool) {}
+func amissKeepInt(id string, v int64) {}
+func amissKeepUint(id string, v uint64) {}
+func amissKeepFloat(id string, v float64) {}
+func amissKeptString(id string) string { return "" }
+func amissKeptBool(id string) bool { return false }
+func amissKeptInt(id string) int64 { return 0 }
+func amissKeptUint(id string) uint64 { return 0 }
+func amissKeptFloat(id string) float64 { return 0 }
 `
 
 // compiles reports whether the package type-checks with the edits applied and
@@ -252,35 +309,43 @@ func apply(src []byte, name string, edits []edit) []byte {
 func (b *bench) write() error {
 	var edits []edit
 	imports := map[string][]string{}
-	hooks := map[*scan.Guard][]hook{}
-	var order []*scan.Guard
+	hooks := map[string][]hook{}
+	var order []site
 	var calls strings.Builder
 	for _, t := range b.tries {
-		edits = append(edits, t.paste...)
+		edits = append(append(edits, t.paste...), t.keep...)
 		imports[t.Func.File] = append(imports[t.Func.File], t.Paste.Imports...)
-		for i, pr := range t.probes {
+		probes := t.probes
+		if t.self != nil {
+			probes = append(slices.Clone(probes), *t.self)
+		}
+		for i, pr := range probes {
 			name := fmt.Sprintf("amissCall_%s_%d", t.id, i)
 			calls.WriteString("func " + name + pr.call + "\n")
 			h := hook{id: t.id, call: name + "(" + pr.args + ")"}
+			if i == len(t.probes) {
+				h.id += self
+			}
 			for k, m := range t.makers {
 				if pr.recv != "" {
 					maker := fmt.Sprintf("amissMake_%s_%d_%d", t.id, i, k)
-					calls.WriteString("func " + maker + pr.makeCall(m) + "\n")
+					calls.WriteString("func " + maker + pr.makeCall(m, t.undo[k]) + "\n")
 					h.bring = append(h.bring, maker+"("+pr.recv+")")
 				}
 			}
-			if hooks[pr.guard] == nil {
-				order = append(order, pr.guard)
+			key := pr.site.fn.ID + " " + pr.site.bad
+			if hooks[key] == nil {
+				order = append(order, pr.site)
 			}
-			hooks[pr.guard] = append(hooks[pr.guard], h)
+			hooks[key] = append(hooks[key], h)
 		}
 	}
 	edits = append(edits, importEdits(b.pkg, imports)...)
 	for g, id := range b.drops {
 		edits = append(edits, dropEdit(g, id))
 	}
-	for _, g := range order {
-		edits = append(edits, hookEdit(g, hooks[g]))
+	for _, s := range order {
+		edits = append(edits, hookEdit(s, hooks[s.fn.ID+" "+s.bad]))
 	}
 	overlay := map[string]string{}
 	write := func(as string, src []byte) error {
@@ -313,6 +378,9 @@ func (b *bench) write() error {
 	return os.WriteFile(b.overlay(), list, 0o600)
 }
 
+// argsFile holds the plain values that tests passed to the candidates.
+func (b *bench) argsFile() string { return filepath.Join(b.dir, "args") }
+
 func (b *bench) overlay() string { return filepath.Join(b.dir, "overlay.json") }
 
 // build compiles host's tests against the edited package.
@@ -331,6 +399,9 @@ func (b *bench) build(ctx context.Context, tags string) error {
 	return nil
 }
 
+// self marks the calls of a candidate from its own start.
+const self = "@"
+
 // hook is one candidate's call from a sibling, and the calls that may bring the
 // value into the bad state first.
 type hook struct {
@@ -338,11 +409,10 @@ type hook struct {
 	bring    []string
 }
 
-// hookEdit calls the probes at the start of a function that has the check,
-// before it takes any lock.
-func hookEdit(g *scan.Guard, calls []hook) edit {
-	p := g.Func.Pkg
-	at := p.Offset(g.Func.Decl.Body.Lbrace) + 1
+// hookEdit calls the probes at the start of a function, before it takes any
+// lock.
+func hookEdit(s site, calls []hook) edit {
+	at := s.fn.Pkg.Offset(s.fn.Decl.Body.Lbrace) + 1
 	var ids, cases, makes strings.Builder
 	for _, c := range calls {
 		ids.WriteString(" " + c.id)
@@ -354,15 +424,13 @@ func hookEdit(g *scan.Guard, calls []hook) edit {
 	// With another check of the same function true, the state is neither the
 	// one the check is for nor a normal one.
 	var others strings.Builder
-	for _, o := range g.Func.Guards {
-		if o != g {
-			others.WriteString(o.IfText() + ` { return "other" }; `)
-		}
+	for _, o := range s.others {
+		others.WriteString(o + ` { return "other" }; `)
 	}
 	text := fmt.Sprintf(` amissProbe(%q, func() string { %s { return "true" }; %sreturn "false" }, func(id string) { switch id { %s} }, func(id string) { switch id { %s} }); `,
-		ids.String()+" ", g.IfText(), others.String(), cases.String(), makes.String())
+		ids.String()+" ", s.bad, others.String(), cases.String(), makes.String())
 
-	return edit{g.Func.File, at, at, text}
+	return edit{s.fn.File, at, at, text}
 }
 
 func callFile(p *scan.Package, body string) string {

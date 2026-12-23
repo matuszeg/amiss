@@ -27,7 +27,8 @@ import (
 const usage = `Usage: amiss [flags] [packages]
 
 Finds functions that lack an early-exit check most of their siblings have,
-such as "if the index is closed, return", and shows what goes wrong without it.
+such as "if the index is closed, return", or that use a field which another
+method sets to nil, and shows what goes wrong.
 
 It runs your tests many times and calls your functions from inside them with
 values the tests created, so run it where running your tests is safe.
@@ -185,6 +186,7 @@ type item struct {
 	Check    string        `json:"check"`
 	Siblings []string      `json:"siblings"`
 	Lacking  int           `json:"lacking"`
+	Cause    string        `json:"cause,omitempty"`
 	Add      string        `json:"add,omitempty"`
 	Harm     *trial.Harm   `json:"harm,omitempty"`
 	Silent   bool          `json:"silent,omitempty"`
@@ -205,11 +207,21 @@ func newItem(f *trial.Finding) item {
 	}
 	it := item{
 		Verdict: f.Verdict, Reason: f.Reason, Package: p.PkgPath, File: rel(f.Func.File), Line: f.Func.Line,
-		Function: f.Func.Name, Check: f.Siblings[0].Condition(), Lacking: f.Lacking, Add: f.Paste.Text,
+		Function: f.Func.Name, Check: f.Check(), Lacking: f.Lacking, Add: f.Paste.Text,
 		Silent: f.Silent, Test: f.Needs, NotRun: f.NoProbe(), Partial: f.Partial,
 	}
 	for _, g := range f.Siblings {
 		it.Siblings = append(it.Siblings, g.Func.Name)
+	}
+	if c := f.Cause; c != nil {
+		by := c.By[0].Name
+		if f.Harm != nil && f.Harm.Made != "" {
+			by = f.Harm.Made
+		}
+		it.Cause = c.Type + "." + c.Field + " is nil after " + by
+		for _, h := range c.Handled {
+			it.Siblings = append(it.Siblings, h.Name)
+		}
 	}
 	if f.Needed != nil {
 		it.Needed = f.Needed.Func.Name
@@ -249,8 +261,16 @@ func printText(w io.Writer, items []item, c config) {
 
 func (it item) print(w io.Writer) {
 	have := len(it.Siblings)
-	fmt.Fprintf(w, "%s:%d: %s: %s does not check %q; %d of %d similar functions do (%s)\n",
-		it.File, it.Line, it.Verdict, it.Function, it.Check, have, have+it.Lacking, some(it.Siblings, 4))
+	switch {
+	case it.Cause == "":
+		fmt.Fprintf(w, "%s:%d: %s: %s does not check %q; %d of %d similar functions do (%s)\n",
+			it.File, it.Line, it.Verdict, it.Function, it.Check, have, have+it.Lacking, some(it.Siblings, 4))
+	case have == 0:
+		fmt.Fprintf(w, "%s:%d: %s: %s does not check %q; %s\n", it.File, it.Line, it.Verdict, it.Function, it.Check, it.Cause)
+	default:
+		fmt.Fprintf(w, "%s:%d: %s: %s does not check %q; %s, and %d of %d functions look out for that (%s)\n",
+			it.File, it.Line, it.Verdict, it.Function, it.Check, it.Cause, have, have+it.Lacking, some(it.Siblings, 4))
+	}
 	if it.Reason != "" {
 		fmt.Fprintf(w, "    %s\n", it.Reason)
 	}

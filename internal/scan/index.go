@@ -18,6 +18,8 @@ type Index struct {
 	funcs   map[string]*Func
 	tests   map[string]map[place]bool
 	uses    map[string]map[place]bool
+	reads   map[string]map[place]bool
+	nils    map[string]map[place]bool
 	effects map[string]bool
 	callers map[string][]*Func
 	pkgs    []*Package
@@ -27,6 +29,7 @@ type Index struct {
 func NewIndex(pkgs []*Package) *Index {
 	ix := &Index{
 		funcs: map[string]*Func{}, tests: map[string]map[place]bool{}, uses: map[string]map[place]bool{},
+		reads: map[string]map[place]bool{}, nils: map[string]map[place]bool{},
 		effects: map[string]bool{}, callers: map[string][]*Func{}, pkgs: pkgs,
 	}
 	var all []*Func
@@ -38,6 +41,8 @@ func NewIndex(pkgs []*Package) *Index {
 		ix.funcs[f.ID] = f
 		ix.tests[f.ID] = maps.Clone(f.tests)
 		ix.uses[f.ID] = maps.Clone(f.uses)
+		ix.reads[f.ID] = maps.Clone(f.reads)
+		ix.nils[f.ID] = maps.Clone(f.nils)
 		ix.effects[f.ID] = f.effects
 	}
 	for _, f := range all {
@@ -53,6 +58,8 @@ func NewIndex(pkgs []*Package) *Index {
 			for _, c := range f.calls {
 				changed = carry(ix.tests[c.callee], ix.tests[f.ID], c.args) || changed
 				changed = carry(ix.uses[c.callee], ix.uses[f.ID], c.args) || changed
+				changed = carry(ix.reads[c.callee], ix.reads[f.ID], c.args) || changed
+				changed = ix.carryNils(f, c) || changed
 				if known := ix.funcs[c.callee]; !ix.effects[f.ID] && (known == nil || ix.effects[c.callee]) {
 					ix.effects[f.ID] = true
 					changed = true
@@ -80,6 +87,18 @@ func carry(from, to map[place]bool, args map[root]place) bool {
 	return changed
 }
 
+// carryNils adds what a call leaves nil, unless the caller itself sets it.
+func (ix *Index) carryNils(f *Func, c call) bool {
+	from := map[place]bool{}
+	for p := range ix.nils[c.callee] {
+		if q, ok := translate(p, c.args); ok && p.path != "" && !f.sets[q] {
+			from[p] = true
+		}
+	}
+
+	return carry(from, ix.nils[f.ID], c.args)
+}
+
 func sorted(set map[place]bool) []place {
 	return slices.SortedFunc(maps.Keys(set), func(a, b place) int {
 		if a.root != b.root {
@@ -103,6 +122,9 @@ type Candidate struct {
 	Func *Func
 	// Siblings have the check, in source order.
 	Siblings []*Guard
+	// Cause is set instead when no siblings are needed to see that the
+	// function can meet a state it does not reckon with.
+	Cause *Cause
 	// Lacking is how many sibling functions, this one included, lack it.
 	Lacking int
 	// Doubt says why the source alone makes this a weak candidate. Only
@@ -149,7 +171,25 @@ func (ix *Index) Candidates(p *Package, opt Options) []*Candidate {
 		}
 	}
 
-	return out
+	return append(out, ix.caused(p, opt.MinSiblings)...)
+}
+
+// Key identifies the check, or the cause, across functions.
+func (c *Candidate) Key() string {
+	if c.Cause != nil {
+		return c.Cause.Type + "." + c.Cause.Field
+	}
+
+	return c.Siblings[0].Key
+}
+
+// Check is the condition the function does not check, as source text.
+func (c *Candidate) Check() string {
+	if c.Cause != nil {
+		return c.Cause.Cond(c.Func)
+	}
+
+	return c.Siblings[0].Condition()
 }
 
 func (ix *Index) lacking(p *Package, fam *family, opt Options) []*Candidate {

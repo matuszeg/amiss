@@ -149,6 +149,10 @@ type Func struct {
 	uses     map[place]bool // every place read or written
 	tests    map[place]bool // places whose value the function decides on
 	writes   map[place]ast.Expr
+	reads    map[place]bool // places read, other than to compare them with nil
+	nils     map[place]bool // places left nil
+	sets     map[place]bool // places left with another value
+	nilTests map[place]bool // places compared with nil
 	calls    []call
 	exported bool
 	effects  bool // the function itself changes something outside itself

@@ -8,17 +8,22 @@ neither notices. Amiss does, and then finds out whether it matters:
 
 1. It looks for an early-exit check that most similar functions have and one
    lacks. Similar means: same receiver type, or a parameter of the same type.
+   It also follows the cause: it reads which methods leave a field nil, and
+   which others use that field without looking. No method name has a meaning of
+   its own.
 2. It waits, inside your own tests, for a value to be in the state the check is
    for (here, a closed store) and calls the function on it. If no test gets
-   there, it first calls your own `Close` on a value a test made. If the
+   there, it first calls your own method that brings that about, such as `Close`,
+   on a value a test made. Arguments are the ones your tests pass, where it can. If the
    function crashes or hangs, the same call on a normal value does not, and the
    crash goes away with the check added, the finding is **confirmed**.
 3. It adds the check and runs the tests. If one fails, the check was left out
    on purpose and the finding is dropped.
 4. If nothing crashed but the function reported success in that state, where a
    test makes a similar function report an error, the finding is **undecided**.
-   So is a crash in a function that only its own package can call, or one that
-   needs a nil receiver or argument. Most of these turn out to be fine, so they
+   So is a crash in a function that only its own package can call, one that
+   needs a nil receiver or argument, or one in a state that few
+   methods of the type look out for: that type may not be meant to be used then. Most of these turn out to be fine, so they
    only show with `-all`.
 
 The same code gives the same findings, except where your tests themselves
@@ -35,7 +40,7 @@ $ amiss
 ```
 
 Name packages to look at less than the whole module: `amiss ./internal/store`.
-This is what it says about the example in this repository:
+This is the start of what it says about the example in this repository:
 
 ```console
 $ amiss -C testdata/store
@@ -48,15 +53,26 @@ ring_sum.go:4: confirmed: Ring.Sum does not check "r.off"; 2 of 3 similar functi
         if r.off {
         	return *new(int), errors.New("off")
         }
+
+store.go:111: confirmed: Store.Size does not check "s.data == nil"; Store.data is nil after Store.Close, and 11 of 20 functions look out for that (Store.Get, Store.Set, Store.Delete, Store.Keys and 7 more)
+    called when that is true: panic: runtime error: invalid memory address or nil pointer dereference
+        example.com/store.(*Store).Size store.go:114
+    on a value from TestUse, after calling Store.Close
+    add:
+        if s.data == nil {
+        	return *new(int)
+        }
 ```
 
 [How it decides, step by step](docs/method.md).
 
 ## How often it is right
 
-On 769 open source modules it was not tuned on, it confirmed 15 findings: 14
-are genuine crashes, 11 of them worth fixing. One was a false alarm, whose cause
-is fixed. So expect few findings, and take the ones you get seriously.
+Before it followed causes, on 769 open source modules it was not tuned on, it
+confirmed 15 findings: 14 are genuine crashes, 11 of them worth fixing. One was a
+false alarm, whose cause is fixed. As it is now, on 400 others, it confirmed 4,
+all genuine crashes, 3 of them worth fixing. So expect few findings, and take
+the ones you get seriously.
 [The study](study/README.md) lists them all, except those of one module whose
 project was told about a finding first.
 
@@ -89,7 +105,7 @@ interrupted run.
 
 ## What it cannot see
 
-- A check no other function has.
+- A check no other function has, unless it is about a field that is nil.
 - A state that no test creates and no method without arguments, such as
   `Close`, brings about.
 - Packages without tests, unless another package's tests in the module use them.
