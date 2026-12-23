@@ -187,10 +187,16 @@ func (it item) report(version string) string {
 	if len(seen) > 0 {
 		fmt.Fprintf(&b, "With it, %s.\n\n", strings.Join(seen, " and "))
 	}
-	b.WriteString("---\n\nFound and written up by [Amiss](https://github.com/matuszeg/amiss), which looks for checks a function lacks and runs a project's own tests to see whether that matters.\n")
+	b.WriteString("---\n\n" + howFound)
 
 	return b.String()
 }
+
+// howFound ends each report. A reader whose tests all pass wants to know how
+// they can show a crash.
+const howFound = "Found and written up by [Amiss](https://github.com/matuszeg/amiss). " +
+	"It looks for a check that similar functions have and one lacks, then temporarily changes the code to call that function " +
+	"in the state the check is for, using values from the project's own tests, to see whether it crashes or hangs.\n"
 
 func quoted(names []string, n int) string {
 	names = slices.Clone(names)
