@@ -276,7 +276,7 @@ func (ix *Index) lacks(m *Func, c *Cause) bool {
 	}
 
 	return !m.nilTests[c.about] && !m.sets[c.about] && !slices.Contains(c.Handled, m) &&
-		ix.needs(m, c.about) && ix.entry(m, []place{c.about})
+		ix.needs(m, c.about) && ix.entry(m, []place{c.about}) == surely
 }
 
 // needs reports whether f reads the field, or anything behind it.

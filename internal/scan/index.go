@@ -117,6 +117,10 @@ func (ix *Index) harmlessFunc(id string) bool { return ix.funcs[id] != nil && !i
 // function in the bad state, so running it there would prove nothing.
 const CallersCheck = "nothing calls it without checking first"
 
+// CallersOwn is the doubt that remains when a caller hands over a value of its
+// own: the source does not show whether that value can be in the bad state.
+const CallersOwn = "its callers make the value themselves, and may never make it in that state"
+
 // Candidate is a function without a check that its siblings have.
 type Candidate struct {
 	Func *Func
@@ -216,8 +220,9 @@ func (ix *Index) lacking(p *Package, fam *family, opt Options) []*Candidate {
 			continue
 		}
 		c := &Candidate{Func: f, Siblings: fam.have}
+		reach := ix.entry(f, about)
 		switch {
-		case !ix.entry(f, about):
+		case reach == never:
 			c.Doubt = CallersCheck
 		case overlaps(ix.tests[f.ID], about):
 			c.Doubt = "a function it calls looks at the same state"
@@ -225,6 +230,8 @@ func (ix *Index) lacking(p *Package, fam *family, opt Options) []*Candidate {
 			c.Doubt = "it sets the state the check is about"
 		case !first.isNil && !overlaps(ix.uses[f.ID], about) && !ix.sharesUse(f, roots, shared):
 			c.Doubt = "it does not use what the check protects"
+		case reach == perhaps:
+			c.Doubt = CallersOwn
 		}
 		out = append(out, c)
 	}
@@ -403,13 +410,24 @@ func (g *Guard) trueAfter(f *Func, v ast.Expr) bool {
 	return tv.Value != nil && tv.Value.Kind() == constant.Bool && constant.BoolVal(tv.Value) == want
 }
 
+// reach is whether a function can be called in the bad state.
+type reach int
+
+const (
+	never reach = iota
+	perhaps
+	surely
+)
+
 // entry reports whether f can be reached without anyone having looked at the
 // state first. Users of a library can call whatever it exports; elsewhere the
 // callers are all in the module.
-func (ix *Index) entry(f *Func, about []place) bool {
-	open := f.Exposed() && f.Pkg.Name != "main" && !strings.Contains(f.Pkg.PkgPath+"/", "/internal/")
+func (ix *Index) entry(f *Func, about []place) reach {
+	if f.Exposed() && f.Pkg.Name != "main" && !strings.Contains(f.Pkg.PkgPath+"/", "/internal/") {
+		return surely
+	}
 
-	return open || ix.unchecked(f, about, map[*Func]bool{})
+	return ix.unchecked(f, about, map[*Func]bool{})
 }
 
 // Exposed reports whether code outside the package can name f: it is exported,
@@ -444,13 +462,18 @@ func (f *Func) Exposed() bool {
 	return false
 }
 
-func (ix *Index) unchecked(f *Func, about []place, seen map[*Func]bool) bool {
+func (ix *Index) unchecked(f *Func, about []place, seen map[*Func]bool) reach {
 	callers := ix.callers[f.ID]
 	if len(callers) == 0 {
 		// Reached through an interface or a function value, if at all.
-		return f.Exposed() || f.Pkg.Name == "main"
+		if f.Exposed() || f.Pkg.Name == "main" {
+			return surely
+		}
+
+		return never
 	}
 	seen[f] = true
+	most := never
 	for _, c := range callers {
 		if seen[c] {
 			continue
@@ -469,12 +492,18 @@ func (ix *Index) unchecked(f *Func, about []place, seen map[*Func]bool) bool {
 		if len(up) == 0 {
 			// The value is the caller's own; whether it can be in the bad
 			// state there is not visible.
+			most = perhaps
+
 			continue
 		}
-		if !overlaps(ix.tests[c.ID], up) && (c.Exposed() || ix.unchecked(c, up, seen)) {
-			return true
+		if overlaps(ix.tests[c.ID], up) {
+			continue
 		}
+		if c.Exposed() {
+			return surely
+		}
+		most = max(most, ix.unchecked(c, up, seen))
 	}
 
-	return false
+	return most
 }

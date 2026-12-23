@@ -54,7 +54,9 @@ similar functions have and one lacks. Was it forgotten, and does that matter?
 
 For each candidate:
 
-1. **Reach.** If nothing can call it without checking first, drop it.
+1. **Reach.** If nothing can call it without checking first, drop it. If its
+   callers hand over values they made themselves, nobody can see from the
+   source what state those are in: go on, but it stays undecided at most.
 2. **Probe in the bad state.** If it returns an error every time, or panics on
    purpose (its own module calls `panic`), it handles the state: drop it. If no
    test brings a value into the bad state, call a maker on a value in a normal
@@ -85,7 +87,7 @@ again for them.
 | Verdict | Means |
 | --- | --- |
 | confirmed | harm, with control and cure, and no test against the check |
-| undecided | no harm, but it reports success where a sibling, by a test, must report an error; or harm in a function only its own package can call, which may never do so in the bad state; or harm for a check on one value that only the package can name, such as `if t == none`; or harm only when the receiver or an argument is nil itself, which may be the caller's mistake; or harm with a cause that only one of the public methods using the field reckons with, or fewer than a quarter of them, since then the type may not be meant to be used in that state; or when only a test, not a method, left the field nil |
+| undecided | no harm, but it reports success where a sibling, by a test, must report an error; or harm in a function only its own package can call, which may never do so in the bad state; or harm for a check on one value that only the package can name, such as `if t == none`; or harm when its callers make the value themselves; or harm only when the receiver or an argument is nil itself, which may be the caller's mistake; or harm with a cause that only one of the public methods using the field reckons with, or fewer than a quarter of them, since then the type may not be meant to be used in that state; or when only a test, not a method, left the field nil |
 | dropped | something showed the check is not needed |
 | unknown | the tests could not tell |
 
