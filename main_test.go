@@ -218,7 +218,7 @@ func TestReports(t *testing.T) {
 			"\nexample.com/store.(*Store).Size(...)\n\tstore.go:114\n```",
 			"```go\nif s.data == nil {\n\treturn 0\n}\n```\n\nWith it, the crash above is gone and the package's tests give the same results as before.",
 			"---\n\nFound and written up by [Amiss]", "temporarily changes the code to call that function in the state the check is for, to see whether it crashes or hangs.",
-			"comes from the project's own tests; arguments that they do not pass are made up.",
+			"comes from the project's own tests; arguments without a fitting value there are made up.",
 		},
 		"Store.Wait": {"# `Store.Wait` hangs after `Store.Close`\n", "With it, it no longer hangs"},
 		"Store.Info": {"# `Size` of what `Store.Info` returns panics after `Store.Close`\n", "\tgot, _ := s.Info()\n\tgot.Size()\n"},
