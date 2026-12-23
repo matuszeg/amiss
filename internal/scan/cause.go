@@ -70,6 +70,18 @@ func (c *Cause) Pastes(f *Func) []Paste {
 	return []Paste{first, plain}
 }
 
+// Nils lists the fields of its receiver that m leaves nil.
+func (ix *Index) Nils(m *Func) []string {
+	var out []string
+	for _, q := range sorted(ix.nils[m.ID]) {
+		if q.root == recvRoot && q.path != "" && !strings.Contains(q.path, ".") {
+			out = append(out, q.path)
+		}
+	}
+
+	return out
+}
+
 // Hosts lists the methods, at most n, in which the state can be seen: f itself,
 // then the ones that bring it about or reckon with it, then the others.
 func (ix *Index) Hosts(f *Func, c *Cause, n int) []*Func {

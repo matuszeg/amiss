@@ -49,6 +49,7 @@ type Try struct {
 	keep    []edit // notes what tests pass to the function
 	probes  []probe
 	self    *probe       // called by its own tests, with their arguments
+	undo    [][]string   // for each maker, the fields to put back
 	makers  []*scan.Func // methods that may bring a value into the bad state
 	noProbe string       // why the function cannot be called by the tool
 }
@@ -328,7 +329,7 @@ func (b *bench) write() error {
 			for k, m := range t.makers {
 				if pr.recv != "" {
 					maker := fmt.Sprintf("amissMake_%s_%d_%d", t.id, i, k)
-					calls.WriteString("func " + maker + pr.makeCall(m, t.Cause) + "\n")
+					calls.WriteString("func " + maker + pr.makeCall(m, t.undo[k]) + "\n")
 					h.bring = append(h.bring, maker+"("+pr.recv+")")
 				}
 			}

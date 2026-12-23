@@ -232,17 +232,22 @@ func declare(list *types.TypeParamList, spell func(types.Type) string) string {
 	return "[" + strings.Join(out, ", ") + "]"
 }
 
-// makeCall declares a function that calls m on the probe's receiver. With a
-// cause it notes how to undo what m does to the field.
-func (pr probe) makeCall(m *scan.Func, c *scan.Cause) string {
+// makeCall declares a function that calls m on the probe's receiver, and notes
+// how to put back the fields that m changes.
+func (pr probe) makeCall(m *scan.Func, fields []string) string {
 	arg := ""
 	if m.NeedsContext() {
 		arg = aliasOf("context") + ".Background()"
 	}
 
 	undo := ""
-	if c != nil {
-		undo = "amissField := &p0." + c.Field + "; amissOld := *amissField; amissUndo = func() { *amissField = amissOld }; "
+	if len(fields) > 0 {
+		var save, back strings.Builder
+		for i, f := range slices.Compact(slices.Sorted(slices.Values(fields))) {
+			fmt.Fprintf(&save, "at%d := &p0.%s; old%d := *at%d; ", i, f, i, i)
+			fmt.Fprintf(&back, "*at%d = old%d; ", i, i)
+		}
+		undo = save.String() + "amissUndo = func() { " + back.String() + "}; "
 	}
 
 	return pr.head + " { " + undo + "p0." + m.Method() + "(" + arg + ") }"

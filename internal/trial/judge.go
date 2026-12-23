@@ -105,6 +105,13 @@ func Package(ctx context.Context, ix *scan.Index, p *scan.Package, cands []*scan
 		}
 		if len(t.probes) > 0 {
 			t.makers = slices.DeleteFunc(ix.Makers(t.Candidate, maxMakers), func(m *scan.Func) bool { return ix.Exits(m) != "" })
+			for _, m := range t.makers {
+				var fields []string
+				if t.Cause != nil {
+					fields = append(ix.Nils(m), t.Cause.Field)
+				}
+				t.undo = append(t.undo, fields)
+			}
 		}
 		out = append(out, &Finding{Try: t, Verdict: Unknown, Reason: "interrupted"})
 	}
@@ -616,7 +623,7 @@ func (j *judge) probe(ctx context.Context, f *Finding) (bool, error) {
 			return false, err
 		}
 		if other := harmOf(r); other != nil && other.site() == harm.site() {
-			return settle(Dropped, "it fails the same way with "+f.Cause.Type+"."+f.Cause.Field+" as it was before "+made)
+			return settle(Dropped, "it fails the same way with what "+made+" set to nil put back")
 		}
 	}
 	sw.on = f.id

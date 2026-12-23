@@ -67,8 +67,8 @@ For each candidate:
 4. **Cure.** Probe in the bad state with the check added. The function must be
    called again and do no harm.
    With a cause, there is one more: call the method that sets the field to nil,
-   put back only the field, and probe. If it fails in the same place, something
-   else that method did is the reason: drop it.
+   put back the fields it sets to nil, and only those, and probe. If it fails in
+   the same place, something else that method did is the reason: drop it.
 5. **Need.** (Not with a cause.) Remove the check from the siblings, one at a time, until a test
    fails. This shows that the project cares about the check.
 6. **Intent.** Add the check to the candidate and run the tests that reach it.

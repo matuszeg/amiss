@@ -16,7 +16,7 @@ var (
 	amissWant   = amissos.Getenv("AMISS_STATE")
 	amissMaker  = amissos.Getenv("AMISS_MAKER")
 	amissBack   = amissos.Getenv("AMISS_BACK") != ""
-	amissUndo   func() // puts back the field that the maker set to nil
+	amissUndo   func() // puts back the fields that the maker set to nil
 	amissOut    = amissos.Getenv("AMISS_OUT")
 	amissTrace  = amissos.Getenv("AMISS_TRACE") != ""
 	amissArgs   = amissReadArgs()

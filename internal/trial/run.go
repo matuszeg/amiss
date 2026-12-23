@@ -42,7 +42,7 @@ type switches struct {
 	probe string
 	state bool     // the check's condition, true in the bad state
 	maker string   // number of the method to bring a normal value into the bad state with
-	back  bool     // undo what the maker did to the field, and only that
+	back  bool     // put back the fields that the maker set to nil, and only those
 	trace bool     // note which test reaches which edit
 	tests []string // nil runs all
 }
