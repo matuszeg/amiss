@@ -22,6 +22,9 @@ How often is a confirmed finding right?
   it. Nobody chose these: they are a random 400 (fixed seed) of the modules that
   the other lists' modules require, in their latest releases, without cloud
   service clients and other modules of a kind that is mostly generated.
+- `heldout7.txt`: a seventh, another random 400 of those modules, none of them in
+  `heldout6`, made after private helpers lost their vote and before that version
+  was run on it.
 - `run.sh` runs a list and keeps every candidate with its verdict and reason.
 - `verdicts.csv`: every finding that was ever confirmed, and every undecided
   one from the set-aside lists, up to `heldout5`.
@@ -33,7 +36,33 @@ well-known Go modules.
 `heldout` and `heldout2` have been tuned on, so only the others say how Amiss
 does on code it has not seen. One finding in `heldout4` was wrong, and its cause
 was fixed. `heldout5` measures Amiss before it followed causes. `heldout6`
-measures it as it is now, and has a section of its own.
+measures it since. Each change after that has a section of its own.
+
+## Private helpers have no vote: heldout7
+
+Amiss used to ask whether half of all similar functions have the check. In
+nats-server 2.14.9 that hid `fileStore.MultiLastSeqs`, which a later release
+gave the check for a closed store: 20 functions have it, but private helpers,
+which leave it to their callers, outvoted them. Now a private helper without
+the check does not count against it.
+
+This was measured by what it adds, so only modules where the list of candidates
+changes were run, with the version before and after:
+
+| Modules | Candidates before | After | Modules that change | New confirmed |
+| --- | --- | --- | --- | --- |
+| tuned on, 35 | 2054 | 2181 | 13 | 0 |
+| `heldout7`, 400 | 1162 | 1227 | 9 | 0 |
+
+So it makes no new false alarm there, and finds nothing new either. It says
+nothing about how often a finding in `heldout7` is right, since the other 391
+modules were only scanned. The nine did have confirmed findings that both
+versions make, seven in libopenapi 0.46.0, once that module got more than the
+usual 240 seconds. All are genuine crashes of `SpecIndex` or `Rolodex` after
+`Release`, read as arguable by one reader, because its comment says to call it
+when nobody uses the value any more. `fileStore.MultiLastSeqs` itself is now a candidate
+but gets no verdict: it can reach a call that removes files, and Amiss does not
+call such functions.
 
 ## Following causes: heldout6
 

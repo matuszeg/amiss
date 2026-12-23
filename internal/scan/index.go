@@ -235,17 +235,23 @@ func (ix *Index) lacking(p *Package, fam *family, opt Options) []*Candidate {
 		}
 		out = append(out, c)
 	}
+	// A helper that only the package can call may leave the check to its
+	// callers, so it says nothing about what the others should do.
 	peers := 0
 	for _, c := range out {
-		if c.Doubt == "" {
+		if c.Doubt == "" && c.Func.Exposed() {
 			peers++
 		}
 	}
 	kept := out[:0]
 	for _, c := range out {
-		c.Lacking = peers
-		if c.Doubt != "" {
+		switch {
+		case c.Doubt != "":
 			c.Lacking = len(out)
+		case c.Func.Exposed():
+			c.Lacking = peers
+		default:
+			c.Lacking = peers + 1
 		}
 		if float64(len(fam.have)) >= opt.MinShare*float64(len(fam.have)+c.Lacking) {
 			kept = append(kept, c)

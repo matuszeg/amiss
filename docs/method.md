@@ -18,7 +18,9 @@ similar functions have and one lacks. Was it forgotten, and does that matter?
   same type, are compared.
 - **Candidate**: a function that could have the check and does not. It uses the
   receiver or parameter, does not itself decide on the subject, and at least
-  half of the similar functions have the check.
+  half of the similar functions have the check. Functions that only the package
+  itself can call and that lack it are not counted: a helper may leave the
+  check to its callers.
 - **Cause**: a field that can be nil, and why: some method sets it to nil, by
   itself or through others it calls. It is read from the code; no name such as
   `Close` means anything to the tool. A method that others can call, and that uses the field without looking whether

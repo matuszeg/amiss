@@ -142,7 +142,7 @@ files that they write and normally remove can stay behind.
 | `-json` | off | everything, as JSON |
 | `-report dir` | | write a bug report for each confirmed finding into `dir` |
 | `-min-siblings` | `2` | functions that must have the check |
-| `-min-share` | `0.5` | share of the similar functions that must have it |
+| `-min-share` | `0.5` | share of the similar functions that must have it; private helpers without it are not counted |
 | `-v` | off | log each test run |
 
 Exit status: 0 nothing confirmed, 1 something confirmed, 2 an error or an
