@@ -1,0 +1,147 @@
+# Study
+
+How often is a confirmed finding right?
+
+- `tuned.txt`: modules Amiss was changed in response to. Several were picked
+  because an earlier experiment had found crashes in them, so rates measured
+  here say nothing about new code.
+- `heldout.txt`: modules fixed, with versions, before Amiss was ever run on
+  them.
+- `heldout2.txt`: a second such list, made after the first had given too few
+  findings for a rate, and before Amiss was run on any of it.
+- `heldout3.txt`: a third, made after the findings from the first two led to a
+  change: a crash that needs a nil receiver or argument no longer counts as
+  confirmed.
+- `heldout4.txt`: a fourth, made after the first two lists were used to find out
+  why so many modules got no verdict, and before Amiss was run on any of it.
+- `heldout5.txt`: a fifth, made after `heldout4` led to a change, and before
+  Amiss was run on any of it. It is a broader pick than the others: more
+  modules that parse, format or compute, fewer that open and close things.
+- `run.sh` runs a list and keeps every candidate with its verdict and reason.
+- `verdicts.csv`: every finding that was ever confirmed, and every undecided
+  one from the set-aside lists.
+
+All lists were made on 2026-12-22 from the latest releases, by hand, from
+well-known Go modules.
+
+**One module is withheld.** Its project has been told about a finding. Until it
+has a fix, or agrees to publishing, the module is missing from `heldout3.txt`
+and its three rows from `verdicts.csv`: one real, one arguable and one
+undecided. All numbers below still include it.
+
+`heldout` and `heldout2` have been tuned on, so only the other three say how
+Amiss does on code it has not seen. One finding in `heldout4` was wrong, and its
+cause was fixed. `heldout5` is the list that measures Amiss as it is now: it has
+not changed since.
+
+## Results
+
+| List | Modules | Confirmed | Real | Arguable | Wrong |
+| --- | --- | --- | --- | --- | --- |
+| heldout5, with the fix | 415 | 4 | 3 | 1 | 0 |
+| heldout4 | 149 | 4 | 3 | 0 | 1 |
+| heldout3 | 205 | 7 | 5 | 2 | 0 |
+| *these three, untouched* | 769 | 15 | 11 | 3 | 1 |
+| heldout | 50 | 5 | 3 | 2 | 0 |
+| heldout2 | 139 | 6 | 2 | 4 | 0 |
+
+- **Real**: it crashes in a state that ordinary use of the public API reaches,
+  if perhaps in the wrong order, such as closing twice; and the similar
+  functions handle that state.
+- **Arguable**: it does crash, but only for a caller who passed invalid input
+  or skipped the setup.
+- **Wrong**: the state cannot reach this function, what was seen comes from how
+  Amiss called it, or the check means something else there.
+
+On the untouched lists 14 of 15 are genuine crashes and 11 are worth fixing.
+Those 11 are in 8 modules. With the fix alone, on `heldout5`, all 4
+are genuine crashes and 3 are worth fixing. Both are small samples: there is
+about one finding in fifty modules.
+
+The wrong one: in paho.golang the function without the check takes a lock, and
+the sibling runs while its caller holds that lock. Called from there the
+function waits, which looked like a hang. Amiss now lets the test go on and
+looks whether the call then ends.
+
+Of the 179 undecided findings in the five lists, one is real: in zerolog
+1.35.1, `Event.Object` writes null for a nil object, while `Event.Objects` and
+`Array.Object` reach a private function that crashes on it. 112 only crash when
+handed nil and were put in a group by rule, not read one by one (`nil` in
+`read_as`). The rest were read: they are harmless, repeat a confirmed one, or
+need a caller's mistake. This is why undecided findings are hidden by default.
+
+On the tuned list, 10 of 11 confirmed findings are real. That list was partly
+chosen for its crashes.
+
+## How often there is a verdict
+
+Of the 958 set-aside modules, 500 have no candidate: every function has the
+checks its siblings have. There is nothing to judge there. Seven could not be
+loaded: three need a C library, three refer to folders that are not published,
+and one is for AIX. Of the 451 others, 385 (85%) get at least one verdict.
+
+What the changes made after the first run of `heldout3` did, with the same
+tests:
+
+| List | Got a verdict before | After |
+| --- | --- | --- |
+| heldout3, not looked at while changing Amiss | 67 of 91 | 78 of 95 |
+| heldout4, never seen | | 65 of 72 |
+| heldout5, never seen | | 149 of 175 |
+
+The numbers of modules differ because more of them load now, and because the
+first run had 100 seconds for each module and the second 240.
+
+Why 55 in these three lists get none, five that do not load included:
+
+| Reason | Modules |
+| --- | --- |
+| no test, and no method without arguments, brings a value into the bad state | 21 |
+| Amiss cannot make the call: no sibling has the values, or type parameters | 8 |
+| the machine or the published files: a server, a C library, missing folders, or code that does not build | 9 |
+| the module has no tests for it | 13 |
+| no test notices when the check is taken away | 2 |
+| out of time, or no test finishes in time | 2 |
+
+So 9 of the 55 are not about Amiss or the tests. In 34, no test gets near the
+state, which is itself worth knowing about them.
+
+## Who read the findings
+
+One reader, Claude, decided each label, from the source and, where the reason
+says "reproduced", from a crash made without Amiss.
+
+A second reader then judged every finding that is confirmed in a set-aside
+list now or was in version 0d533eb, and some undecided ones that were mixed in,
+43 rows in all. It was given the finding, the code and what Amiss saw, but not
+the first label, nor that some were there as a control. It made the crashes
+again through the public API where it could. The two readers agree on every
+confirmed finding, and differ on four undecided ones:
+
+| Finding | First | Second |
+| --- | --- | --- |
+| cel-go `Issues.ReportErrorAtID` | arguable | real: `Compile` returns nil issues when all is well |
+| goose `Provider.Close` | harmless | wrong: the check is about something else |
+| validator `RegisterTranslation` | arguable | harmless: an empty tag only leaves an unused entry |
+| opcua `EncryptUserPassword` | harmless | wrong: the check would send a password unprotected |
+
+The second reader is a fresh session of the same kind of model, so the two may
+share blind spots. No person has checked the labels.
+
+Its closest calls among the confirmed ones are one in the withheld module, and
+rosedb `Close`, which is safe through the top-level package and only crashes for
+direct users of `index`.
+
+## How it was run
+
+On Linux, 4 modules at a time, 240 seconds for each and `-timeout 20s`. In
+`verdicts.csv`, `first_run` is the verdict by the version of the day the list
+was first run (0ce75d2 for `heldout4`, 2ba7d2a for `heldout5`). `at_2ba7d2a` is the verdict by the
+version with the fix above, which was only run again on modules with a finding,
+except that all of `heldout5` was run with it.
+The table gives those, plus the wrong one, which that version no longer
+reports. Slow modules get further when the machine is less busy: two of the
+findings in `heldout3` only came up in the last run.
+
+The commits named here are from before this repository was published, so its
+history does not have them. The first commit here has the code of 2ba7d2a.

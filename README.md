@@ -1,0 +1,111 @@
+# Amiss
+
+An omission testing tool for Go: it finds the check you forgot.
+
+Say seven methods of a type start with "if it is closed, return an error" and
+one does not. Coverage and mutation testing only look at code that is there, so
+neither notices. Amiss does, and then finds out whether it matters:
+
+1. It looks for an early-exit check that most similar functions have and one
+   lacks. Similar means: same receiver type, or a parameter of the same type.
+2. It waits, inside your own tests, for a value to be in the state the check is
+   for (here, a closed store) and calls the function on it. If no test gets
+   there, it first calls your own `Close` on a value a test made. If the
+   function crashes or hangs, the same call on a normal value does not, and the
+   crash goes away with the check added, the finding is **confirmed**.
+3. It adds the check and runs the tests. If one fails, the check was left out
+   on purpose and the finding is dropped.
+4. If nothing crashed but the function reported success in that state, where a
+   test makes a similar function report an error, the finding is **undecided**.
+   So is a crash in a function that only its own package can call, or one that
+   needs a nil receiver or argument. Most of these turn out to be fine, so they
+   only show with `-all`.
+
+The same code gives the same findings, except where your tests themselves
+behave differently from run to run. There is no AI in it.
+
+## Try it
+
+You need Go 1.27 or later, on Linux or macOS.
+
+```console
+$ go install github.com/matuszeg/amiss@latest
+$ cd your/module
+$ amiss
+```
+
+Name packages to look at less than the whole module: `amiss ./internal/store`.
+This is what it says about the example in this repository:
+
+```console
+$ amiss -C testdata/store
+ring_sum.go:4: confirmed: Ring.Sum does not check "r.off"; 2 of 3 similar functions do (Ring.A, Ring.B)
+    called when that is true: panic: runtime error: index out of range [0] with length 0
+        example.com/store.(*Ring).Sum ring_sum.go:5
+    state taken from TestRing
+    without the check in Ring.A, the tests crash
+    add:
+        if r.off {
+        	return *new(int), errors.New("off")
+        }
+```
+
+[How it decides, step by step](docs/method.md).
+
+## How often it is right
+
+On 769 open source modules it was not tuned on, it confirmed 15 findings: 14
+are genuine crashes, 11 of them worth fixing. One was a false alarm, whose cause
+is fixed. So expect few findings, and take the ones you get seriously.
+[The study](study/README.md) lists them all, except those of one module whose
+project was told about a finding first.
+
+## Before you run it
+
+It runs your tests many times, and it calls your functions from inside them
+with values the tests made. Run it only where running your tests is safe. It
+does not call functions that can remove files, start programs or exit, as far
+as it can see from the source. Your files are never changed: every edit goes
+through the go command's `-overlay`.
+
+## Flags
+
+| Flag | Default | |
+| --- | --- | --- |
+| `-C dir` | `.` | run as if started there |
+| `-tags` | | build tags |
+| `-timeout` | `1m` | longest one run of a package's tests may take; of a slower package only the quick tests are used |
+| `-j` | `2` | packages tested at the same time |
+| `-scan` | off | list candidates without running any test |
+| `-probe=false` | | do not call functions; nothing can be confirmed |
+| `-all` | off | also show what is undecided, was dropped or could not be judged, and why |
+| `-json` | off | everything, as JSON |
+| `-min-siblings` | `2` | functions that must have the check |
+| `-min-share` | `0.5` | share of the similar functions that must have it |
+| `-v` | off | log each test run |
+
+Exit status: 0 nothing confirmed, 1 something confirmed, 2 an error or an
+interrupted run.
+
+## What it cannot see
+
+- A check no other function has.
+- A state that no test creates and no method without arguments, such as
+  `Close`, brings about.
+- Packages without tests, unless another package's tests in the module use them.
+- Generated files, packages that use cgo, and, for step 2, functions with type
+  parameters of their own (methods of generic types are fine).
+- Tests that take longer than `-timeout` or crash by themselves; a finding says
+  when some were left out.
+
+A finding is a crash that really happened, but whether the project means to
+handle that state is for you to judge.
+
+## Contributing
+
+False alarms are the most useful thing you can report. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[Apache 2.0](LICENSE)

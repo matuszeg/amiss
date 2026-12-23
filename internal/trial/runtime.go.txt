@@ -1,0 +1,294 @@
+package PACKAGE
+
+import (
+	amissos "os"
+	amissruntime "runtime"
+	amissstrings "strings"
+	amisssync "sync"
+	amissatomic "sync/atomic"
+	amisstime "time"
+)
+
+var (
+	amissOnce   = amissos.Getenv("AMISS_ON")
+	amissTarget = amissos.Getenv("AMISS_PROBE")
+	amissWant   = amissos.Getenv("AMISS_STATE")
+	amissMaker  = amissos.Getenv("AMISS_MAKER")
+	amissOut    = amissos.Getenv("AMISS_OUT")
+	amissTrace  = amissos.Getenv("AMISS_TRACE") != ""
+	amissMu     amisssync.Mutex
+	amissSeen   = map[string]bool{}
+	amissHits   = map[string]int{}
+	amissDone   amisssync.Map // what is reached so often that nothing more is noted
+	amissBusy   int32
+	amissCount  int
+)
+
+// amissOn reports whether the edit called id is switched on in this run.
+func amissOn(id string) bool {
+	if amissTrace {
+		amissReached(id)
+	}
+	return amissOnce == id
+}
+
+// amissReached notes that the running test gets to id. Something reached very
+// often is noted as reached by every test, which is always safe to assume.
+func amissReached(id string) {
+	if _, ok := amissDone.Load(id); ok {
+		return
+	}
+	amissMu.Lock()
+	amissHits[id]++
+	n := amissHits[id]
+	amissMu.Unlock()
+	if n > 5000 {
+		amissDone.Store(id, true)
+		return
+	}
+	test := ""
+	if n < 5000 {
+		test = amissTest()
+	}
+	amissNote("at\t" + id + "\t" + test)
+}
+
+func amissNote(line string) {
+	amissMu.Lock()
+	defer amissMu.Unlock()
+	if !amissSeen[line] {
+		amissSeen[line] = true
+		amissLog(line)
+	}
+}
+
+// amissProbe calls the function under suspicion if holds() is what this run
+// waits for: "true", the bad state the check is for, or "false", a state in
+// which no check of the sibling holds. With AMISS_MAKER set it takes a value in
+// the second state and has bring turn it into the first.
+func amissProbe(ids string, holds func() string, call, bring func(string)) {
+	if amissTrace {
+		amissStates(ids, holds)
+	}
+	if amissTarget == "" || !amissstrings.Contains(ids, " "+amissTarget+" ") {
+		return
+	}
+	if !amissatomic.CompareAndSwapInt32(&amissBusy, 0, 1) {
+		return
+	}
+	hung := false
+	defer func() {
+		if !hung {
+			amissatomic.StoreInt32(&amissBusy, 0)
+		}
+	}()
+	if amissState(holds) != amissWant {
+		return
+	}
+	if amissMaker != "" && !amissMade(holds, bring) {
+		return
+	}
+	amissCount++
+	amissLog("start\t" + amissTest())
+	done := make(chan bool, 1)
+	id := make(chan string, 1)
+	var late int32
+	go func() {
+		defer func() {
+			v := recover()
+			if v == nil || amissatomic.LoadInt32(&late) == 1 {
+				done <- true
+				return
+			}
+			kind := "value"
+			if _, ok := v.(amissruntime.Error); ok {
+				kind = "runtime"
+			}
+			amissLog("panic\t" + kind + "\t" + amissText(v) + "\t" + amissFrames())
+			amissos.Exit(97)
+		}()
+		id <- amissGoroutine()
+		call(amissTarget)
+	}()
+	select {
+	case <-done:
+		// The test's own value is no longer what the test expects.
+		if amissCount == 20 || amissMaker != "" {
+			amissos.Exit(97)
+		}
+	case <-amisstime.After(5 * amisstime.Second):
+		// It may only wait for a lock that the caller of this function holds.
+		// Let the test go on, and see whether the call then ends.
+		hung = true
+		amissatomic.StoreInt32(&late, 1)
+		amissLog("hang\t" + amissStack(<-id))
+		go func() {
+			select {
+			case <-done:
+				amissLog("late")
+			case <-amisstime.After(5 * amisstime.Second):
+				amissLog("stuck")
+			}
+			amissos.Exit(97)
+		}()
+	}
+}
+
+// amissMade calls the method that should make the check true, and reports
+// whether it did. If it does not return, this run has nothing to tell.
+func amissMade(holds func() string, call func(string)) bool {
+	done := make(chan bool, 1)
+	go func() {
+		defer func() {
+			if recover() != nil {
+				amissos.Exit(97)
+			}
+		}()
+		call(amissTarget + "/" + amissMaker)
+		done <- true
+	}()
+	select {
+	case <-done:
+	case <-amisstime.After(5 * amisstime.Second):
+		amissos.Exit(97)
+	}
+	if amissState(holds) != "true" {
+		amissos.Exit(97)
+	}
+	return true
+}
+
+// amissStates notes the state the running test brought a value into. In a
+// function called very often every test may bring it into any state, from then on.
+func amissStates(ids string, holds func() string) {
+	if _, ok := amissDone.Load(ids); ok {
+		return
+	}
+	amissMu.Lock()
+	amissHits[ids]++
+	often := amissHits[ids] == 20000
+	amissMu.Unlock()
+	state := amissState(holds)
+	for _, id := range amissstrings.Fields(ids) {
+		if often {
+			amissNote("at\ttrue" + id + "\t")
+			amissNote("at\tfalse" + id + "\t")
+		} else {
+			amissReached(state + id)
+		}
+	}
+	if often {
+		amissDone.Store(ids, true)
+	}
+}
+
+func amissState(holds func() string) (state string) {
+	defer func() {
+		if recover() != nil {
+			state = "unclear"
+		}
+	}()
+	return holds()
+}
+
+// amissNil notes that the value to call with, or on, is nil.
+func amissNil() { amissLog("nil") }
+
+func amissReturned() { amissLog("returned") }
+
+func amissError(err error) {
+	if err == nil {
+		amissLog("returned")
+		return
+	}
+	amissLog("error\t" + amissText(err))
+}
+
+func amissText(v interface{}) (s string) {
+	defer func() {
+		if recover() != nil {
+			s = "(unprintable)"
+		}
+	}()
+	switch x := v.(type) {
+	case error:
+		s = x.Error()
+	case string:
+		s = x
+	case interface{ String() string }:
+		s = x.String()
+	default:
+		s = "(a value that is not text)"
+	}
+	s = amissstrings.Replace(s, "\n", " ", -1)
+	return amissstrings.Replace(s, "\t", " ", -1)
+}
+
+// amissFrames lists the stack of a panic, innermost first.
+func amissFrames() string {
+	pc := make([]uintptr, 64)
+	frames := amissruntime.CallersFrames(pc[:amissruntime.Callers(2, pc)])
+	var out []string
+	for {
+		f, more := frames.Next()
+		out = append(out, f.Function+"|"+f.File+"|"+amissItoa(f.Line))
+		if !more {
+			return amissstrings.Join(out, "\t")
+		}
+	}
+}
+
+func amissItoa(n int) string {
+	s := ""
+	for ; n > 0; n /= 10 {
+		s = string(rune('0'+n%10)) + s
+	}
+	return s
+}
+
+// amissTest names the test this goroutine runs, or "" on any other goroutine.
+func amissTest() string {
+	pc := make([]uintptr, 512)
+	frames := amissruntime.CallersFrames(pc[:amissruntime.Callers(2, pc)])
+	test := ""
+	for {
+		f, more := frames.Next()
+		if amissstrings.HasSuffix(f.File, "_test.go") {
+			name := f.Function[amissstrings.LastIndex(f.Function, "/")+1:]
+			for _, part := range amissstrings.Split(name, ".") {
+				if amissstrings.HasPrefix(part, "Test") || amissstrings.HasPrefix(part, "Example") || amissstrings.HasPrefix(part, "Fuzz") {
+					test = part
+					break
+				}
+			}
+		}
+		if !more {
+			return test
+		}
+	}
+}
+
+func amissGoroutine() string {
+	b := make([]byte, 64)
+	b = b[:amissruntime.Stack(b, false)]
+	return amissstrings.SplitN(string(b), " [", 2)[0] + " ["
+}
+
+func amissStack(id string) string {
+	b := make([]byte, 1<<20)
+	all := string(b[:amissruntime.Stack(b, true)])
+	if i := amissstrings.Index(all, id); i >= 0 {
+		all = amissstrings.SplitN(all[i:], "\n\n", 2)[0]
+	}
+	all = amissstrings.Replace(all, "\t", " ", -1)
+	return amissstrings.Replace(all, "\n", "\t", -1)
+}
+
+func amissLog(line string) {
+	f, err := amissos.OpenFile(amissOut, amissos.O_APPEND|amissos.O_CREATE|amissos.O_WRONLY, 0600)
+	if err != nil {
+		return
+	}
+	_, _ = f.WriteString(line + "\n")
+	_ = f.Close()
+}
