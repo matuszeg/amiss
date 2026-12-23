@@ -196,7 +196,8 @@ func (it item) report(version string) string {
 // they can show a crash.
 const howFound = "Found and written up by [Amiss](https://github.com/matuszeg/amiss). " +
 	"It looks for a check that similar functions have and one lacks, then temporarily changes the code to call that function " +
-	"in the state the check is for, using values from the project's own tests, to see whether it crashes or hangs.\n"
+	"in the state the check is for, to see whether it crashes or hangs. " +
+	"The value in that state comes from the project's own tests; arguments that they do not pass are made up.\n"
 
 func quoted(names []string, n int) string {
 	names = slices.Clone(names)
