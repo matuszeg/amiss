@@ -122,6 +122,17 @@ func (ix *Index) caused(p *Package, least int) []*Candidate {
 			}
 			c.Usual = handled >= least && float64(handled) >= usualShare*float64(handled+lacking[c.about])
 		}
+		// A method that lacks several is listed for the first.
+		slices.SortStableFunc(causes, func(a, b *Cause) int {
+			switch {
+			case a.Usual == b.Usual:
+				return 0
+			case a.Usual:
+				return -1
+			}
+
+			return 1
+		})
 		for _, m := range methods {
 			for _, c := range ix.careless(m, causes) {
 				c.Lacking = lacking[c.Cause.about]

@@ -42,6 +42,7 @@ type switches struct {
 	probe string
 	state bool     // the check's condition, true in the bad state
 	maker string   // number of the method to bring a normal value into the bad state with
+	back  bool     // undo what the maker did to the field, and only that
 	trace bool     // note which test reaches which edit
 	tests []string // nil runs all
 }
@@ -63,6 +64,9 @@ func (b *bench) run(ctx context.Context, sw switches, limit time.Duration) (resu
 	cmd.Env = append(os.Environ(),
 		"AMISS_ON="+sw.on, "AMISS_PROBE="+sw.probe,
 		"AMISS_STATE="+strconv.FormatBool(sw.state), "AMISS_OUT="+log, "AMISS_MAKER="+sw.maker, "AMISS_ARGS="+b.argsFile())
+	if sw.back {
+		cmd.Env = append(cmd.Env, "AMISS_BACK=1")
+	}
 	if sw.trace {
 		cmd.Env = append(cmd.Env, "AMISS_TRACE=1")
 	}

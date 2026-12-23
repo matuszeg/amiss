@@ -237,6 +237,7 @@ const stubs = `
 func amissOn(id string) bool { return false }
 func amissProbe(ids string, holds func() string, call, bring func(string)) {}
 func amissReturned() {}
+var amissUndo func()
 func amissNil() {}
 func amissError(err error) {}
 func amissKeeping() bool { return false }
@@ -327,7 +328,7 @@ func (b *bench) write() error {
 			for k, m := range t.makers {
 				if pr.recv != "" {
 					maker := fmt.Sprintf("amissMake_%s_%d_%d", t.id, i, k)
-					calls.WriteString("func " + maker + pr.makeCall(m) + "\n")
+					calls.WriteString("func " + maker + pr.makeCall(m, t.Cause) + "\n")
 					h.bring = append(h.bring, maker+"("+pr.recv+")")
 				}
 			}

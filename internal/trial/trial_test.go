@@ -215,8 +215,35 @@ func TestT(t *testing.T) { if New().Get() != 1 { t.Error("not 1") } }
 			}
 		})
 	}
-	// Reading a nil map does no harm.
+	// The crash is about k, whether or not m is nil too.
 	got := judged(t, `
+type T struct { m map[string]int; k *int }
+func New() *T { n := 1; return &T{map[string]int{"a": 1}, &n} }
+func (t *T) Ready() bool { return t.m != nil }
+func (t *T) Gone() bool { return t.m == nil }
+func (t *T) Get() int { return *t.k + len(t.m) }
+func (t *T) Drop() { t.m = nil; t.k = nil }
+`, `import "testing"
+func TestT(t *testing.T) { if New().Get() != 2 { t.Error("not 2") } }`)
+	if f := got["T.Get"]; f == nil || f.Verdict != Dropped || f.Reason != "it fails the same way with T.m as it was before T.Drop" {
+		t.Errorf("another field: got %+v", f)
+	}
+	// Others cannot get hold of the value that the check is about.
+	got = judged(t, `
+type T struct { n *int }
+var none = &T{}
+func New() *T { n := 1; return &T{&n} }
+func (t *T) A() int { if t == none { return 0 }; return *t.n }
+func (t *T) B() int { if none == t { return 0 }; return *t.n }
+func (t *T) C() int { if t == none { return 0 }; return *t.n }
+func (t *T) Get() int { return *t.n }
+`, `import "testing"
+func TestT(t *testing.T) { if New().A()+New().C()+New().B() != 3 || none.A()+none.B()+none.C() != 0 { t.Error("not 3") } }`)
+	if f := got["T.Get"]; f == nil || f.Verdict != Undecided || !strings.Contains(f.Reason, "only this package can name") {
+		t.Errorf("a value of the package's own: got %+v", f)
+	}
+	// Reading a nil map does no harm.
+	got = judged(t, `
 type T struct { m map[string]int }
 func New() *T { return &T{m: map[string]int{}} }
 func (t *T) Ready() bool { return t.m != nil }

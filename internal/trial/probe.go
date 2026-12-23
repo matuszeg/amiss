@@ -232,14 +232,20 @@ func declare(list *types.TypeParamList, spell func(types.Type) string) string {
 	return "[" + strings.Join(out, ", ") + "]"
 }
 
-// makeCall declares a function that calls m on the probe's receiver.
-func (pr probe) makeCall(m *scan.Func) string {
+// makeCall declares a function that calls m on the probe's receiver. With a
+// cause it notes how to undo what m does to the field.
+func (pr probe) makeCall(m *scan.Func, c *scan.Cause) string {
 	arg := ""
 	if m.NeedsContext() {
 		arg = aliasOf("context") + ".Background()"
 	}
 
-	return pr.head + " { p0." + m.Method() + "(" + arg + ") }"
+	undo := ""
+	if c != nil {
+		undo = "amissField := &p0." + c.Field + "; amissOld := *amissField; amissUndo = func() { *amissField = amissOld }; "
+	}
+
+	return pr.head + " { " + undo + "p0." + m.Method() + "(" + arg + ") }"
 }
 
 // callAndReport writes the call and a report of how it returned. What it

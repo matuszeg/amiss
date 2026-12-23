@@ -447,6 +447,8 @@ func (j *judge) judge(ctx context.Context, t *Try) (*Finding, error) {
 	switch {
 	case f.Harm != nil && !t.Func.Exposed():
 		return drop(Undecided, "only this package can call it, and may never do so in that state")
+	case f.Harm != nil && t.Cause == nil && t.Siblings[0].IsOwn():
+		return drop(Undecided, "the check is about one value that only this package can name")
 	case f.Harm != nil && t.Cause != nil && !t.Cause.Usual && len(t.Cause.Handled) > 0:
 		return drop(Undecided, "few functions reckon with that state, so using the value then may be the caller's mistake")
 	case f.Harm != nil && t.Cause != nil && !t.Cause.Usual:
@@ -605,6 +607,17 @@ func (j *judge) probe(ctx context.Context, f *Finding) (bool, error) {
 		f.noProbe = "it could not be called successfully in a normal state either"
 
 		return false, nil
+	}
+	if f.Cause != nil && made != "" {
+		back := sw
+		back.back = true
+		r, err := j.run(ctx, back, j.limit)
+		if err != nil {
+			return false, err
+		}
+		if other := harmOf(r); other != nil && other.site() == harm.site() {
+			return settle(Dropped, "it fails the same way with "+f.Cause.Type+"."+f.Cause.Field+" as it was before "+made)
+		}
 	}
 	sw.on = f.id
 	fixed, err := j.run(ctx, sw, j.limit)

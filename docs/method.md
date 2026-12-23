@@ -66,6 +66,9 @@ For each candidate:
    some normal call succeeds and none fails in the same place.
 4. **Cure.** Probe in the bad state with the check added. The function must be
    called again and do no harm.
+   With a cause, there is one more: call the method that sets the field to nil,
+   put back only the field, and probe. If it fails in the same place, something
+   else that method did is the reason: drop it.
 5. **Need.** (Not with a cause.) Remove the check from the siblings, one at a time, until a test
    fails. This shows that the project cares about the check.
 6. **Intent.** Add the check to the candidate and run the tests that reach it.
@@ -82,7 +85,7 @@ again for them.
 | Verdict | Means |
 | --- | --- |
 | confirmed | harm, with control and cure, and no test against the check |
-| undecided | no harm, but it reports success where a sibling, by a test, must report an error; or harm in a function only its own package can call, which may never do so in the bad state; or harm only when the receiver or an argument is nil itself, which may be the caller's mistake; or harm with a cause that only one of the public methods using the field reckons with, or fewer than a quarter of them, since then the type may not be meant to be used in that state; or when only a test, not a method, left the field nil |
+| undecided | no harm, but it reports success where a sibling, by a test, must report an error; or harm in a function only its own package can call, which may never do so in the bad state; or harm for a check on one value that only the package can name, such as `if t == none`; or harm only when the receiver or an argument is nil itself, which may be the caller's mistake; or harm with a cause that only one of the public methods using the field reckons with, or fewer than a quarter of them, since then the type may not be meant to be used in that state; or when only a test, not a method, left the field nil |
 | dropped | something showed the check is not needed |
 | unknown | the tests could not tell |
 

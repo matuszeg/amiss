@@ -15,6 +15,8 @@ var (
 	amissTarget = amissos.Getenv("AMISS_PROBE")
 	amissWant   = amissos.Getenv("AMISS_STATE")
 	amissMaker  = amissos.Getenv("AMISS_MAKER")
+	amissBack   = amissos.Getenv("AMISS_BACK") != ""
+	amissUndo   func() // puts back the field that the maker set to nil
 	amissOut    = amissos.Getenv("AMISS_OUT")
 	amissTrace  = amissos.Getenv("AMISS_TRACE") != ""
 	amissArgs   = amissReadArgs()
@@ -89,6 +91,9 @@ func amissProbe(ids string, holds func() string, call, bring func(string)) {
 	}
 	if amissMaker != "" && !amissMade(holds, bring) {
 		return
+	}
+	if amissBack && amissUndo != nil {
+		amissUndo()
 	}
 	amissCount++
 	amissLog("start\t" + amissTest())

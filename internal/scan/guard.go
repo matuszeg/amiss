@@ -26,12 +26,17 @@ type Guard struct {
 
 	about []place
 	roots []root
+	isOne bool // the condition is that it is one certain value of the package's own
 	isNil bool // the condition is that the receiver or parameter is nil
 }
 
 // IsNil reports whether the check is only that the receiver or a parameter is
 // nil, rather than about the state of a value.
 func (g *Guard) IsNil() bool { return g.isNil }
+
+// IsOwn reports whether the check is that the receiver or a parameter is one
+// certain value that only the package itself can name.
+func (g *Guard) IsOwn() bool { return g.isOne }
 
 func (g *Guard) setup() ast.Stmt {
 	if g.Setup != nil {
@@ -219,8 +224,17 @@ func (ix *Index) describe(g *Guard) bool {
 		if info.Types[value].IsNil() {
 			value, other = other, value
 		}
-		p, _ := f.placeOf(info, value)
-		g.isNil = info.Types[other].IsNil() && p.path == "" && len(g.about) == 1 && g.about[0] == p
+		p, isPlace := f.placeOf(info, value)
+		if !isPlace {
+			value, other = other, value
+			p, _ = f.placeOf(info, value)
+		}
+		itself := p.path == "" && len(g.about) == 1 && g.about[0] == p
+		g.isNil = info.Types[other].IsNil() && itself
+		if id, ok := ast.Unparen(other).(*ast.Ident); ok && itself {
+			v, isVar := info.Uses[id].(*types.Var)
+			g.isOne = isVar && v.Parent() == f.Pkg.Types.Scope() && !v.Exported()
+		}
 	}
 	g.Key = f.scope(g.roots) + " " + key.String()
 
