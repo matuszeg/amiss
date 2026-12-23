@@ -273,8 +273,8 @@ func TestWhatCountsAsACheck(t *testing.T) {
 func TestPaste(t *testing.T) {
 	tests := map[string]struct{ from, to, want string }{
 		"same results":     {`func (t *T) F() error { if t.off { return errOff }; return nil }`, `func (x *T) X() error { return x.e }`, "if x.off {\n\treturn errOff\n}"},
-		"more results":     {`func (t *T) F() error { if t.off { return errOff }; return nil }`, `func (t *T) X() (a, b *T, err error) { return t, t, t.e }`, "if t.off {\n\treturn *new(*T), *new(*T), errOff\n}"},
-		"no error":         {`func (t *T) F() error { if t.off { return errOff }; return nil }`, `func (t *T) X() string { return t.e.Error() }`, "if t.off {\n\treturn *new(string)\n}"},
+		"more results":     {`func (t *T) F() error { if t.off { return errOff }; return nil }`, `func (t *T) X() (a, b *T, err error) { return t, t, t.e }`, "if t.off {\n\treturn nil, nil, errOff\n}"},
+		"no error":         {`func (t *T) F() error { if t.off { return errOff }; return nil }`, `func (t *T) X() string { return t.e.Error() }`, "if t.off {\n\treturn \"\"\n}"},
 		"nothing returned": {`func (t *T) F() error { if t.off { return errOff }; return nil }`, `func (t *T) X() { t.e = nil }`, "if t.off {\n\treturn\n}"},
 		"parameter":        {`func F(o *Opt) int { if o == nil { return 1 }; return o.n }`, `func X(k int, p *Opt) int { return p.n }`, "if p == nil {\n\treturn 1\n}"},
 	}

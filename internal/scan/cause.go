@@ -46,7 +46,7 @@ func (c *Cause) Pastes(f *Func) []Paste {
 	n := f.Sig.Results().Len()
 	values := make([]string, n)
 	for i := range n {
-		values[i] = "*new(" + f.resultType(i) + ")"
+		values[i] = f.zero(i)
 	}
 	paste := func() Paste {
 		head := "if " + c.Cond(f)

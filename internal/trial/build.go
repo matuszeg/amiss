@@ -82,10 +82,19 @@ type probe struct {
 	recv string // the receiver's name, if the call has one
 	head string // type parameters and receiver, to declare another call on it
 	args string
+	plan []arg // what it passes for each parameter
 	// guessed is set when a number was made up: it may be no valid index.
 	guessed bool
 	// madeUp is set when any argument was.
 	madeUp bool
+}
+
+// arg is one argument of a probe's call.
+type arg struct {
+	from   int    // the site's parameter that is passed on, or -1
+	spread bool   // it is a list passed as the last arguments
+	id     string // else, the name its value may be kept under
+	typ    types.Type
 }
 
 // bench is a package's test binary with every edit of every candidate in it,
@@ -101,6 +110,8 @@ type bench struct {
 	bin  string
 
 	verbose io.Writer // nil, or where to log each run
+
+	kept map[string]string // what argsFile holds
 }
 
 // maxHosts is how many methods watch for the state a cause brings about.
@@ -116,7 +127,7 @@ func prepare(ix *scan.Index, p *scan.Package, cands []*scan.Candidate, dir strin
 	}
 	for _, c := range cands {
 		t := &Try{Candidate: c, id: "c" + strconv.Itoa(len(b.tries))}
-		for _, paste := range pastes(c) {
+		for _, paste := range pastes(ix, c) {
 			edits := pasteEdits(c.Func, paste, t.id)
 			imports := importEdits(p, map[string][]string{c.Func.File: slices.Clone(paste.Imports)})
 			if check.compiles(append(imports, edits...), "") {
@@ -148,12 +159,18 @@ func prepare(ix *scan.Index, p *scan.Package, cands []*scan.Candidate, dir strin
 }
 
 // pastes lists the checks to try to add, best first.
-func pastes(c *scan.Candidate) []scan.Paste {
+func pastes(ix *scan.Index, c *scan.Candidate) []scan.Paste {
 	if c.Cause != nil {
 		return c.Cause.Pastes(c.Func)
 	}
 	var out []scan.Paste
-	for _, g := range c.Siblings {
+	siblings := slices.Clone(c.Siblings)
+	// What Close says about being called twice does not suit the others.
+	makers := ix.Makers(c, len(c.Func.Pkg.Funcs))
+	slices.SortStableFunc(siblings, func(a, b *scan.Guard) int {
+		return cmp.Compare(slices.Index(makers, a.Func), slices.Index(makers, b.Func))
+	})
+	for _, g := range siblings {
 		if p, ok := g.PasteInto(c.Func); ok {
 			out = append(out, p)
 		}

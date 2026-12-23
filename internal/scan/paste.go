@@ -112,7 +112,7 @@ func (g *Guard) PasteInto(f *Func) (Paste, bool) {
 				note(v)
 				values = append(values, p.rewrite(v.Pos(), v.End(), subs))
 			} else {
-				values = append(values, "*new("+f.resultType(i)+")")
+				values = append(values, f.zero(i))
 			}
 		}
 		b.WriteString("return " + strings.Join(values, ", "))
@@ -152,6 +152,37 @@ func endsInError(f *Func) bool {
 
 // ReturnsError reports whether f's last result is an error.
 func (f *Func) ReturnsError() bool { return endsInError(f) }
+
+// zero is the text of an empty i-th result.
+func (f *Func) zero(i int) string {
+	t := f.Sig.Results().At(i).Type()
+	if _, ok := types.Unalias(t).(*types.TypeParam); ok {
+		return "*new(" + f.resultType(i) + ")"
+	}
+
+	return Zero(t, f.resultType(i))
+}
+
+// Zero writes the zero value of t, which is spelled as text.
+func Zero(t types.Type, text string) string {
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		switch {
+		case u.Info()&types.IsString != 0:
+			return `""`
+		case u.Info()&types.IsBoolean != 0:
+			return "false"
+		case u.Info()&types.IsNumeric != 0:
+			return "0"
+		}
+
+		return "nil"
+	case *types.Struct, *types.Array:
+		return text + "{}"
+	}
+
+	return "nil"
+}
 
 // resultType is the text of f's i-th result type, as f's own file spells it.
 func (f *Func) resultType(i int) string {

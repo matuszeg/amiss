@@ -96,17 +96,20 @@ func newProbe(id string, s site, f *scan.Func, roots map[int]int) (probe, bool) 
 	taken := map[int]bool{}
 	guessed, madeUp := false, false
 	values := make([]string, 0, sig.Params().Len())
+	var plan []arg
 	for i := range sig.Params().Len() {
 		want := sig.Params().At(i)
 		last := sig.Variadic() && i == sig.Params().Len()-1
 		if j, ok := back[i]; ok && j >= 0 {
 			taken[j] = true
+			plan = append(plan, arg{from: j, spread: last})
 			values = append(values, pass(from.Params().At(j), last))
 
 			continue
 		}
 		if j := borrow(from, want, taken); j >= 0 {
 			taken[j] = true
+			plan = append(plan, arg{from: j, spread: last})
 			values = append(values, pass(from.Params().At(j), last))
 
 			continue
@@ -115,6 +118,7 @@ func newProbe(id string, s site, f *scan.Func, roots map[int]int) (probe, bool) 
 		if last {
 			continue
 		}
+		plan = append(plan, arg{from: -1, id: argID(id, i), typ: want.Type()})
 		if b, ok := want.Type().Underlying().(*types.Basic); ok && b.Info()&types.IsInteger != 0 {
 			guessed = true
 		}
@@ -141,7 +145,7 @@ func newProbe(id string, s site, f *scan.Func, roots map[int]int) (probe, bool) 
 	body += callAndReport(call, sig.Results())
 
 	return probe{
-		site: s, guessed: guessed, madeUp: madeUp, args: strings.Join(args, ", "), recv: recv, head: head,
+		site: s, plan: plan, guessed: guessed, madeUp: madeUp, args: strings.Join(args, ", "), recv: recv, head: head,
 		call: fmt.Sprintf("%s(%s) { %s }", typeParams, strings.Join(params, ", "), body),
 	}, true
 }
