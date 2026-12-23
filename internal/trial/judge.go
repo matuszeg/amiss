@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"go/types"
 	"io"
 	"maps"
 	"os"
@@ -49,6 +50,14 @@ type Finding struct {
 	Needed *scan.Guard
 	// Partial says which tests could not be used, or is empty.
 	Partial string
+	// Repro shows the harm of a confirmed finding without this tool, or is nil.
+	Repro *Repro
+
+	host *scan.Package     // whose tests settled it
+	kept map[string]string // the plain arguments those tests passed
+	// tests are some that call the function, or a sibling, in a normal state,
+	// and ran the ones that ran when the harm was seen.
+	tests, ran []string
 }
 
 // Harm is what happened when the function ran in the bad state.
@@ -60,6 +69,9 @@ type Harm struct {
 	// state, or empty when a test did.
 	Made string `json:"made,omitempty"`
 	Test string `json:"test"` // the test that made the value
+	// Read is set when the function returned: the method of what it returned
+	// that then crashed.
+	Read string `json:"read,omitempty"`
 
 	onNil bool // the receiver or argument the check is about was nil
 }
@@ -69,6 +81,7 @@ type Options struct {
 	Tags    string
 	Timeout time.Duration
 	Probe   bool
+	Repro   bool      // look for a test that shows each confirmed finding
 	Verbose io.Writer // nil, or where to log each run
 }
 
@@ -154,6 +167,13 @@ func Package(ctx context.Context, ix *scan.Index, p *scan.Package, cands []*scan
 		}
 	}
 	merge(out)
+	for _, f := range out {
+		if opt.Repro && f.Verdict == Confirmed && ctx.Err() == nil {
+			if f.Repro, err = f.reproduce(ctx, opt); err != nil {
+				return nil, err
+			}
+		}
+	}
 
 	return out, nil
 }
@@ -253,7 +273,11 @@ func (j *judge) settle(ctx context.Context, f *Finding, before []*judge) error {
 			}
 		}
 	}
-	got.Partial = j.partial
+	got.Partial, got.host, got.kept = j.partial, j.host, j.kept
+	for _, id := range []string{f.id + self, f.id} {
+		tests := j.normal(id)
+		got.tests = append(got.tests, tests[:min(3, len(tests))]...)
+	}
 	*f = *got
 
 	return nil
@@ -585,7 +609,7 @@ func (j *judge) probe(ctx context.Context, f *Finding) (bool, error) {
 
 		return false, nil
 	}
-	harm.Made = made
+	harm.Made, harm.Read = made, readIn(harm.Frames, f.Func)
 	if harm.Kind == "panic" && deliberate(bad, f.Func.Pkg.Module.Path) {
 		return settle(Dropped, "it panics on purpose in that state: "+harm.Message)
 	}
@@ -636,7 +660,7 @@ func (j *judge) probe(ctx context.Context, f *Finding) (bool, error) {
 
 		return false, nil
 	}
-	f.Harm = harm
+	f.Harm, f.ran = harm, sw.tests
 
 	return false, nil
 }
@@ -829,6 +853,26 @@ func culprits(frames []string) []string {
 	}
 
 	return frames
+}
+
+// readIn names the method that crashed if it was not called by f, but after f
+// had returned.
+func readIn(frames []string, f *scan.Func) string {
+	if len(frames) == 0 {
+		return ""
+	}
+	name, _, _ := strings.Cut(frames[len(frames)-1], "|")
+	name = name[strings.LastIndex(name, ".")+1:]
+	if name == f.Decl.Name.Name {
+		return ""
+	}
+	for v := range f.Sig.Results().Variables() {
+		if obj, _, _ := types.LookupFieldOrMethod(v.Type(), true, f.Pkg.Types, name); obj != nil {
+			return name
+		}
+	}
+
+	return ""
 }
 
 func (h *Harm) site() string {

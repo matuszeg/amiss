@@ -194,3 +194,69 @@ func TestNilAloneIsNotConfirmed(t *testing.T) {
 	}
 	t.Error("Opt.Three is not a candidate")
 }
+
+func TestReports(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "reports")
+	var out, errs bytes.Buffer
+	if code := run(t.Context(), []string{"-C", "testdata/store", "-report", dir}, &out, &errs); code != 1 {
+		t.Fatalf("exit code %d\n%s", code, errs.String())
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.md"))
+	if err != nil || len(files) != 5 {
+		t.Fatalf("%v, %v", files, err)
+	}
+	for _, f := range files {
+		if !strings.Contains(errs.String(), f+": has a test that shows it") {
+			t.Errorf("nothing on %s in\n%s", f, errs.String())
+		}
+	}
+	tests := map[string][]string{
+		"Store.Size": {
+			"# `Store.Size` panics after `Store.Close`\n",
+			"which sets `Store.data` to nil. `Store.Get`, `Store.Set`, `Store.Delete`, `Store.Keys` and 7 more check for that state.",
+			"\ts := Open()\n\ts.Close()\n\ts.Size()\n}\n```",
+			"\nexample.com/store.(*Store).Size(...)\n\tstore.go:114\n```",
+			"```go\nif s.data == nil {\n\treturn 0\n}\n```\n\nWith it, the crash above is gone and the package's tests give the same results as before.",
+		},
+		"Store.Wait": {"# `Store.Wait` hangs after `Store.Close`\n", "With it, it no longer hangs"},
+		"Store.Info": {"# `Size` of what `Store.Info` returns panics after `Store.Close`\n", "\tgot, _ := s.Info()\n\tgot.Size()\n"},
+		"Ring.Sum":   {"# `Ring.Sum` panics when `r.off`\n", "`Ring.A` and `Ring.B` check for that first.", "go test -timeout 10s -run '^TestAmiss$' ."},
+	}
+	for name, want := range tests {
+		text, err := os.ReadFile(filepath.Join(dir, "example.com-store."+name+".md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range want {
+			if !strings.Contains(string(text), w) {
+				t.Errorf("%s: no %q in\n%s", name, w, text)
+			}
+		}
+	}
+}
+
+func TestReportWithoutTest(t *testing.T) {
+	it := item{
+		Verdict: trial.Confirmed, Module: "example.com/m", Package: "example.com/m/p", Function: "T.X", Check: "t.off", Siblings: []string{"T.a", "T.B"},
+		Add: "if t.off {\n\treturn\n}", Harm: &trial.Harm{Kind: "fatal error", Message: "all goroutines are asleep", Made: "T.Off"},
+	}
+	patch := &repro{Patch: "if t.off {\n\tt.X()\n}", In: "T.B", File: "p/t.go", Run: "go test ./p", Output: "fatal error\n"}
+	tests := map[string]struct {
+		repro *repro
+		want  []string
+	}{
+		"nothing": {nil, []string{
+			"# `T.X` ends the program after `T.Off`\n", "after `T.Off`, when `t.off`. `T.B` and `T.a` check for that first.", "call it on a value after `T.Off`.\n",
+		}},
+		"a change to the source": {patch, []string{"put this at the start of `T.B` in `p/t.go`", "and run `go test ./p`"}},
+	}
+	for name, tt := range tests {
+		it.Repro = tt.repro
+		got := it.report("v1.2.3")
+		for _, w := range append(tt.want, "With example.com/m v1.2.3, go") {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: no %q in\n%s", name, w, got)
+			}
+		}
+	}
+}

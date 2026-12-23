@@ -56,6 +56,7 @@ type config struct {
 	scan    bool
 	probe   bool
 	verbose bool
+	report  string
 	opt     scan.Options
 }
 
@@ -75,6 +76,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&c.all, "all", false, "also print candidates that are undecided, were dropped or could not be judged")
 	fs.BoolVar(&c.scan, "scan", false, "list candidates without running any test")
 	fs.BoolVar(&c.probe, "probe", true, "call the functions in the state the check is for; without it nothing can be confirmed")
+	fs.StringVar(&c.report, "report", "", "write a bug report for each confirmed finding into `dir`")
 	fs.BoolVar(&c.verbose, "v", false, "log each test run to standard error")
 	fs.IntVar(&c.opt.MinSiblings, "min-siblings", 2, "functions that must have the check")
 	fs.Float64Var(&c.opt.MinShare, "min-share", 0.5, "share of the sibling functions that must have the check")
@@ -108,6 +110,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	} else {
 		printText(stdout, items, c)
 	}
+	if c.report != "" {
+		if err := writeReports(ctx, stderr, items, c); err != nil {
+			fmt.Fprintln(stderr, "amiss:", err)
+
+			return 2
+		}
+	}
 	if ctx.Err() != nil {
 		fmt.Fprintln(stderr, "amiss: interrupted; the list is not complete")
 
@@ -139,7 +148,7 @@ func find(ctx context.Context, c config, patterns []string, stderr io.Writer) ([
 			jobs = append(jobs, job{p, cands})
 		}
 	}
-	opt := trial.Options{Tags: c.tags, Timeout: c.timeout, Probe: c.probe}
+	opt := trial.Options{Tags: c.tags, Timeout: c.timeout, Probe: c.probe, Repro: c.report != ""}
 	if c.verbose {
 		opt.Verbose = stderr
 	}
@@ -179,6 +188,7 @@ func find(ctx context.Context, c config, patterns []string, stderr io.Writer) ([
 type item struct {
 	Verdict  trial.Verdict `json:"verdict"`
 	Reason   string        `json:"reason,omitempty"`
+	Module   string        `json:"module"`
 	Package  string        `json:"package"`
 	File     string        `json:"file"`
 	Line     int           `json:"line"`
@@ -194,6 +204,9 @@ type item struct {
 	Test     string        `json:"needed_by,omitempty"`
 	NotRun   string        `json:"not_run,omitempty"`
 	Partial  string        `json:"partial,omitempty"`
+	Repro    *repro        `json:"repro,omitempty"`
+
+	after, field string // the method that sets the field to nil, with a cause
 }
 
 func newItem(f *trial.Finding) item {
@@ -206,9 +219,9 @@ func newItem(f *trial.Finding) item {
 		return name
 	}
 	it := item{
-		Verdict: f.Verdict, Reason: f.Reason, Package: p.PkgPath, File: rel(f.Func.File), Line: f.Func.Line,
+		Verdict: f.Verdict, Reason: f.Reason, Module: p.Module.Path, Package: p.PkgPath, File: rel(f.Func.File), Line: f.Func.Line,
 		Function: f.Func.Name, Check: f.Check(), Lacking: f.Lacking, Add: f.Paste.Text,
-		Silent: f.Silent, Test: f.Needs, NotRun: f.NoProbe(), Partial: f.Partial,
+		Silent: f.Silent, Test: f.Needs, NotRun: f.NoProbe(), Partial: f.Partial, Repro: newRepro(f.Repro, rel),
 	}
 	for _, g := range f.Siblings {
 		it.Siblings = append(it.Siblings, g.Func.Name)
@@ -218,7 +231,8 @@ func newItem(f *trial.Finding) item {
 		if f.Harm != nil && f.Harm.Made != "" {
 			by = f.Harm.Made
 		}
-		it.Cause = c.Type + "." + c.Field + " is nil after " + by
+		it.after, it.field = by, c.Type+"."+c.Field
+		it.Cause = it.field + " is nil after " + by
 		for _, h := range c.Handled {
 			it.Siblings = append(it.Siblings, h.Name)
 		}

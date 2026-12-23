@@ -51,7 +51,7 @@ ring_sum.go:4: confirmed: Ring.Sum does not check "r.off"; 2 of 3 similar functi
     without the check in Ring.A, the tests crash
     add:
         if r.off {
-        	return *new(int), errors.New("off")
+        	return 0, errors.New("off")
         }
 
 store.go:111: confirmed: Store.Size does not check "s.data == nil"; Store.data is nil after Store.Close, and 11 of 20 functions look out for that (Store.Get, Store.Set, Store.Delete, Store.Keys and 7 more)
@@ -60,11 +60,55 @@ store.go:111: confirmed: Store.Size does not check "s.data == nil"; Store.data i
     on a value from TestUse, after calling Store.Close
     add:
         if s.data == nil {
-        	return *new(int)
+        	return 0
         }
 ```
 
 [How it decides, step by step](docs/method.md).
+
+## Reporting what it finds
+
+`amiss -report dir` also writes a bug report for each confirmed finding, ready
+to paste into an issue: what crashes and after what, how to see it, the
+similar functions, and the check to add. No AI writes it; the same finding
+gives the same text. For the example above:
+
+````markdown
+# `Store.Size` panics after `Store.Close`
+
+`Store.Size` in `example.com/store` panics (runtime error: invalid memory address or nil pointer dereference) if it is called after `Store.Close`, which sets `Store.data` to nil. `Store.Get`, `Store.Set`, `Store.Delete`, `Store.Keys` and 7 more check for that state.
+
+## To reproduce
+
+With example.com/store v1.0.0, go1.27.5, linux/amd64, save this as `amiss_repro_test.go`:
+
+```go
+package store
+
+import (
+	"testing"
+)
+
+func TestAmiss(t *testing.T) {
+	s := Open()
+	s.Close()
+	s.Size()
+}
+```
+...
+````
+
+The test is one of the project's own, cut down to what the crash needs. Amiss
+runs it on the unchanged source, where it must crash in the same place, and
+with the check added, where it must not. If the project's tests never hold the
+value themselves, the report instead gives a few lines to put into one of its
+functions and the test to run then. And if that does not work either, it says
+which test to start from. Amiss tells you which of the three you got.
+
+What is left for you: see whether it was reported before and still happens on
+the main branch, whether someone could cause it from outside (then report it
+privately), and what the project asks of a report. Amiss knows what crashed,
+not why it matters to anyone.
 
 ## How often it is right
 
@@ -82,7 +126,8 @@ It runs your tests many times, and it calls your functions from inside them
 with values the tests made. Run it only where running your tests is safe. It
 does not call functions that can remove files, start programs or exit, as far
 as it can see from the source. Your files are never changed: every edit goes
-through the go command's `-overlay`.
+through the go command's `-overlay`. Tests are often ended halfway, though, so
+files that they write and normally remove can stay behind.
 
 ## Flags
 
@@ -96,6 +141,7 @@ through the go command's `-overlay`.
 | `-probe=false` | | do not call functions; nothing can be confirmed |
 | `-all` | off | also show what is undecided, was dropped or could not be judged, and why |
 | `-json` | off | everything, as JSON |
+| `-report dir` | | write a bug report for each confirmed finding into `dir` |
 | `-min-siblings` | `2` | functions that must have the check |
 | `-min-share` | `0.5` | share of the similar functions that must have it |
 | `-v` | off | log each test run |

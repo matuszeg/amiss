@@ -107,8 +107,9 @@ func TestCausePastes(t *testing.T) {
 		want   []string
 	}{
 		"nothing": {"", []string{"return\n}"}},
-		"values":  {"(int, *T)", []string{"return *new(int), *new(*T)\n}"}},
-		"error":   {"(int, error)", []string{`return *new(int), errors.New("T.n is nil")` + "\n}", "return *new(int), *new(error)\n}"}},
+		"values":  {"(int, *T)", []string{"return 0, nil\n}"}},
+		"others":  {"(T, [2]bool, bool, float64)", []string{"return T{}, [2]bool{}, false, 0\n}"}},
+		"error":   {"(int, error)", []string{`return 0, errors.New("T.n is nil")` + "\n}", "return 0, nil\n}"}},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

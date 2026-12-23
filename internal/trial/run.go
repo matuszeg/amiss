@@ -121,11 +121,11 @@ type reach map[string][]string
 // keepArgs writes down the first value that is not zero a traced run noted for
 // each argument, for later runs to use.
 func (b *bench) keepArgs(events [][]string) error {
-	seen := map[string]bool{}
+	b.kept = map[string]string{}
 	var out strings.Builder
 	for _, e := range events {
-		if len(e) == 3 && e[0] == "arg" && !seen[e[1]] {
-			seen[e[1]] = true
+		if len(e) == 3 && e[0] == "arg" && b.kept[e[1]] == "" {
+			b.kept[e[1]], _ = strconv.Unquote(e[2])
 			out.WriteString(e[1] + "\t" + e[2] + "\n")
 		}
 	}
