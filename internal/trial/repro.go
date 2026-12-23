@@ -12,6 +12,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -48,8 +49,8 @@ const (
 	reproFile  = "amiss_repro_test.go"
 	hangsAfter = 10 * time.Second
 	// maxReproRuns and maxReproTime end the search for a shorter test.
-	maxReproRuns = 40
-	maxReproTime = 90 * time.Second
+	maxReproRuns = 100
+	maxReproTime = 3 * time.Minute
 	// maxCalls is how many calls in a test are tried.
 	maxCalls = 10
 )
@@ -542,6 +543,9 @@ func shorter(text string) []string {
 				}
 				cuts = append(cuts, cut{off(st.Pos()), off(st.End()), with})
 			}
+			if x, ok := st.(*ast.ForStmt); ok && x.Cond == nil && x.Init == nil && len(x.Body.List) > 0 {
+				cuts = append(cuts, cut{off(st.Pos()), off(st.End()), text[off(x.Body.List[0].Pos()):off(x.Body.Rbrace)]})
+			}
 			if x, ok := st.(*ast.RangeStmt); ok && len(x.Body.List) > 0 && x.Key == nil {
 				cuts = append(cuts, cut{off(st.Pos()), off(st.End()), text[off(x.Body.List[0].Pos()):off(x.Body.Rbrace)]})
 			}
@@ -550,7 +554,7 @@ func shorter(text string) []string {
 		return true
 	})
 	slices.SortStableFunc(cuts, func(a, b cut) int { return cmp.Or(cmp.Compare(b.to, a.to), cmp.Compare(a.from, b.from)) })
-	out := make([]string, 0, len(cuts))
+	out := leaps(text, file, off)
 	for _, c := range cuts {
 		before := text[:c.from]
 		if c.with == "" {
@@ -571,6 +575,74 @@ func compact(text string) string {
 	lines := slices.DeleteFunc(strings.Split(body, "\n"), func(l string) bool { return strings.TrimSpace(l) == "" })
 
 	return head + "\nfunc " + strings.Join(lines, "\n") + "\n"
+}
+
+// leaps drop everything at once that the test's last statement does not seem to
+// need: what does not give it a value or, second, does not even mention one.
+func leaps(text string, file *ast.File, off func(token.Pos) int) []string {
+	fd, ok := file.Decls[len(file.Decls)-1].(*ast.FuncDecl)
+	if !ok || fd.Body == nil || len(fd.Body.List) < 3 {
+		return nil
+	}
+	list := fd.Body.List
+	last := len(list) - 1
+	// The call may come after the method that makes the state.
+	for last > 0 && isCall(list[last]) && isCall(list[last-1]) {
+		last--
+	}
+	names := func(n ast.Node, into map[string]bool) {
+		ast.Inspect(n, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				into[id.Name] = true
+			}
+
+			return true
+		})
+	}
+	var out []string
+	for _, mentions := range []bool{false, true} {
+		need := map[string]bool{}
+		for _, st := range list[last:] {
+			names(st, need)
+		}
+		kept := text[off(list[last].Pos()):off(fd.Body.Rbrace)]
+		dropped := false
+		for i := last - 1; i >= 0; i-- {
+			has := map[string]bool{}
+			if as, ok := list[i].(*ast.AssignStmt); ok {
+				for _, l := range as.Lhs {
+					names(l, has)
+				}
+			} else if _, decl := list[i].(*ast.DeclStmt); decl || mentions {
+				names(list[i], has)
+			}
+			delete(has, "_")
+			if mentions {
+				delete(has, "t")
+			}
+			if !slices.ContainsFunc(slices.Collect(maps.Keys(has)), func(n string) bool { return need[n] }) {
+				dropped = true
+
+				continue
+			}
+			names(list[i], need)
+			kept = text[off(list[i].Pos()):off(list[i].End())] + "\n" + kept
+		}
+		if dropped {
+			out = append(out, pretty(text[:off(fd.Body.Lbrace)+1]+"\n"+kept+text[off(fd.Body.Rbrace):]))
+		}
+	}
+
+	return out
+}
+
+func isCall(st ast.Stmt) bool {
+	x, ok := st.(*ast.ExprStmt)
+	if ok {
+		_, ok = x.X.(*ast.CallExpr)
+	}
+
+	return ok
 }
 
 func allBlank(list []ast.Expr) bool {
