@@ -68,9 +68,11 @@ store.go:111: confirmed: Store.Size does not check "s.data == nil"; Store.data i
 
 ## How often it is right
 
-These numbers are for the version before it followed causes. On 769 open source modules it was not tuned on, it confirmed 15 findings: 14
-are genuine crashes, 11 of them worth fixing. One was a false alarm, whose cause
-is fixed. So expect few findings, and take the ones you get seriously.
+Before it followed causes, on 769 open source modules it was not tuned on, it
+confirmed 15 findings: 14 are genuine crashes, 11 of them worth fixing. One was a
+false alarm, whose cause is fixed. As it is now, on 400 others, it confirmed 4,
+all genuine crashes, 3 of them worth fixing. So expect few findings, and take
+the ones you get seriously.
 [The study](study/README.md) lists them all, except those of one module whose
 project was told about a finding first.
 

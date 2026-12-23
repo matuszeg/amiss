@@ -24,7 +24,8 @@ How often is a confirmed finding right?
   service clients and other modules of a kind that is mostly generated.
 - `run.sh` runs a list and keeps every candidate with its verdict and reason.
 - `verdicts.csv`: every finding that was ever confirmed, and every undecided
-  one from the set-aside lists.
+  one from the set-aside lists, up to `heldout5`.
+- `verdicts6.csv`: the same for `heldout6`.
 
 The other lists were made on 2026-12-22 from the latest releases, by hand, from
 well-known Go modules.
@@ -34,12 +35,50 @@ has a fix, or agrees to publishing, the module is missing from `heldout3.txt`
 and its three rows from `verdicts.csv`: one real, one arguable and one
 undecided. All numbers below still include it.
 
-`heldout` and `heldout2` have been tuned on, so only the other three say how
-Amiss does on code it has not seen. One finding in `heldout4` was wrong, and its
-cause was fixed. `heldout5` is the list that measures Amiss as it is now: it has
-not changed since.
+`heldout` and `heldout2` have been tuned on, so only the others say how Amiss
+does on code it has not seen. One finding in `heldout4` was wrong, and its cause
+was fixed. `heldout5` measures Amiss before it followed causes. `heldout6`
+measures it as it is now, and has a section of its own.
 
-## Results
+## Following causes: heldout6
+
+Of the 400 modules, 281 have no candidate, 4 do not load because their go.mod
+names folders that are not published, and 96 of the other 115 get a verdict.
+There are 4 confirmed findings in 2 modules:
+
+| Finding | How it was found | First reader | Second reader |
+| --- | --- | --- | --- |
+| protocompile `NodeInfo.RawText` | similar functions | real | real |
+| tchannel-go `fragmentingWriter.Flush` | similar functions | arguable | real |
+| tchannel-go `THttpClient.ReadByte` after `Close` | cause | real | real |
+| tchannel-go `THttpClient.RemainingBytes` after `Close` | cause | real | real |
+
+All four are genuine crashes. But they are few, and three are not news.
+protocompile is in `heldout5` under an older name, with the same crash. The two
+of `THttpClient` are in a copy of Apache Thrift, and another copy is in a module
+used for tuning. About a dozen of the 400 are such new names of modules in
+other lists. So this list shows that following causes made no false alarm. It
+does not show that it finds much in modules like these, many of which are small
+helpers with nothing to close.
+
+One thing speaks for the findings from outside: later releases of Apache Thrift
+have the very check in `ReadByte` that Amiss suggests.
+
+They also have one in `Write`, `WriteByte` and `WriteString`, which crash after
+`Close` too. Those Amiss leaves undecided, because too few functions look out
+for that state. The 124 undecided findings come from 30 causes or checks. Both
+readers call 3 of those real, all in that copy of Thrift, and the second reader
+10 more, mostly crashes after `Close` where the first put the blame on the
+caller. So undecided findings with a cause are worth more than those without,
+of which one in 179 was real. The rule was not changed for it: that would take
+another fresh list.
+
+This was run on 2026-12-23 at commit b6dc6b7, as described at the end. The disk
+was nearly full for part of the run, so the 17 modules with candidates that ran
+then were run again, and count with their second result. It changed no confirmed
+finding.
+
+## Results before it followed causes
 
 | List | Modules | Confirmed | Real | Arguable | Wrong |
 | --- | --- | --- | --- | --- | --- |
