@@ -179,7 +179,7 @@ func New() *T { n := 1; return &T{n: &n} }
 func (t *T) Get() int { return *t.n }
 func (t *T) Drop() { t.n = nil }
 `
-	const handles = "func (t *T) Ready() bool { return t.n != nil }\n"
+	const handles = "func (t *T) Ready() bool { return t.n != nil }\nfunc (t *T) Gone() bool { return t.n == nil }\n"
 	const test = `import "testing"
 func TestT(t *testing.T) { if New().Get() != 1 { t.Error("not 1") } }
 `
@@ -190,13 +190,17 @@ func TestT(t *testing.T) { if New().Get() != 1 { t.Error("not 1") } }
 	}{
 		"another function reckons with it": {handles, "", Confirmed, ""},
 		"no other function does":           {"", "", Undecided, "no other function reckons with that state"},
+		"few do": {
+			handles + "func (t *T) G1() int { return *t.n }; func (t *T) G2() int { return *t.n }; func (t *T) G3() int { return *t.n }\n" +
+				"func (t *T) G4() int { return *t.n }; func (t *T) G5() int { return *t.n }; func (t *T) G6() int { return *t.n }", "", Undecided, "few functions reckon with that state",
+		},
+		"only one does": {"func (t *T) Ready() bool { return t.n != nil }", "", Undecided, "few functions reckon with that state"},
 		"a test wants the crash": {
 			handles, `func TestGone(t *testing.T) { v := New(); v.Drop(); defer func() { if recover() == nil { t.Error("no panic") } }(); v.Get() }`,
 			Dropped, "left out on purpose",
 		},
 		"ends the value": {
-			`func (t *T) Ready() bool { return t.n != nil }
-			func (t *T) Close() { t.n = nil }`, "", Confirmed, "",
+			handles + `func (t *T) Close() { t.n = nil }`, "", Confirmed, "",
 		},
 	}
 	for name, tt := range tests {
@@ -216,6 +220,7 @@ func TestT(t *testing.T) { if New().Get() != 1 { t.Error("not 1") } }
 type T struct { m map[string]int }
 func New() *T { return &T{m: map[string]int{}} }
 func (t *T) Ready() bool { return t.m != nil }
+func (t *T) Gone() bool { return t.m == nil }
 func (t *T) Get() int { return t.m["a"] }
 func (t *T) Put() { t.m["a"] = 1 }
 func (t *T) Drop() { t.m = nil }

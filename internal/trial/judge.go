@@ -155,7 +155,7 @@ func Package(ctx context.Context, ix *scan.Index, p *scan.Package, cands []*scan
 // siblings: many of those are functions that already had their turn.
 func (t *Try) rank() int {
 	switch {
-	case t.Cause != nil && len(t.Cause.Handled) == 0:
+	case t.Cause != nil && !t.Cause.Usual:
 		return 3
 	case t.Cause != nil:
 		return 2
@@ -447,7 +447,9 @@ func (j *judge) judge(ctx context.Context, t *Try) (*Finding, error) {
 	switch {
 	case f.Harm != nil && !t.Func.Exposed():
 		return drop(Undecided, "only this package can call it, and may never do so in that state")
-	case f.Harm != nil && t.Cause != nil && len(t.Cause.Handled) == 0:
+	case f.Harm != nil && t.Cause != nil && !t.Cause.Usual && len(t.Cause.Handled) > 0:
+		return drop(Undecided, "few functions reckon with that state, so using the value then may be the caller's mistake")
+	case f.Harm != nil && t.Cause != nil && !t.Cause.Usual:
 		return drop(Undecided, "no other function reckons with that state, so using the value then may be the caller's mistake")
 	case f.Harm != nil && t.Cause != nil && f.Harm.Made == "":
 		return drop(Undecided, "the field may be nil because the test never set it")

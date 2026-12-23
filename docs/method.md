@@ -22,7 +22,7 @@ similar functions have and one lacks. Was it forgotten, and does that matter?
 - **Cause**: a field that can be nil, and why: some method sets it to nil, by
   itself or through others it calls. It is read from the code; no name such as
   `Close` means anything to the tool. A method that others can call, and that uses the field without looking whether
-  it is nil, is a candidate too, with no siblings needed. Slices are left out,
+  it is nil, is a candidate too, whatever its siblings do. Slices are left out,
   since a nil one is as good as an empty one. So is a field that is nil because
   nothing has set it yet: using a value before setting it up is the caller's
   mistake, and in a trial on known modules every such finding was one.
@@ -82,7 +82,7 @@ again for them.
 | Verdict | Means |
 | --- | --- |
 | confirmed | harm, with control and cure, and no test against the check |
-| undecided | no harm, but it reports success where a sibling, by a test, must report an error; or harm in a function only its own package can call, which may never do so in the bad state; or harm only when the receiver or an argument is nil itself, which may be the caller's mistake; or harm with a cause that no other function reckons with, since then nothing shows that the project means to allow such calls, or when only a test, not a method, left the field nil |
+| undecided | no harm, but it reports success where a sibling, by a test, must report an error; or harm in a function only its own package can call, which may never do so in the bad state; or harm only when the receiver or an argument is nil itself, which may be the caller's mistake; or harm with a cause that only one of the public methods using the field reckons with, or fewer than a quarter of them, since then the type may not be meant to be used in that state; or when only a test, not a method, left the field nil |
 | dropped | something showed the check is not needed |
 | unknown | the tests could not tell |
 

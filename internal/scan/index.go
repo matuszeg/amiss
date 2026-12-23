@@ -171,7 +171,7 @@ func (ix *Index) Candidates(p *Package, opt Options) []*Candidate {
 		}
 	}
 
-	return append(out, ix.caused(p)...)
+	return append(out, ix.caused(p, opt.MinSiblings)...)
 }
 
 // Key identifies the check, or the cause, across functions.

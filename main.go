@@ -268,8 +268,8 @@ func (it item) print(w io.Writer) {
 	case have == 0:
 		fmt.Fprintf(w, "%s:%d: %s: %s does not check %q; %s\n", it.File, it.Line, it.Verdict, it.Function, it.Check, it.Cause)
 	default:
-		fmt.Fprintf(w, "%s:%d: %s: %s does not check %q; %s, which %s look out for\n",
-			it.File, it.Line, it.Verdict, it.Function, it.Check, it.Cause, some(it.Siblings, 4))
+		fmt.Fprintf(w, "%s:%d: %s: %s does not check %q; %s, and %d of %d functions look out for that (%s)\n",
+			it.File, it.Line, it.Verdict, it.Function, it.Check, it.Cause, have, have+it.Lacking, some(it.Siblings, 4))
 	}
 	if it.Reason != "" {
 		fmt.Fprintf(w, "    %s\n", it.Reason)

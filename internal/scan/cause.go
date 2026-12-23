@@ -20,6 +20,10 @@ type Cause struct {
 	// The ones in By do not count: closing twice may be fine where using what is
 	// closed is not.
 	Handled []*Func
+	// Usual is set when enough of the methods that others can call, and that
+	// use the field, are among those. Otherwise the type may just not be meant
+	// to be used in that state.
+	Usual bool
 
 	about    place
 	pointers []string // the parts of Field that must not be nil to look at it
@@ -89,9 +93,13 @@ func (ix *Index) methods(p *Package, typ string) []*Func {
 	return slices.DeleteFunc(slices.Clone(p.Funcs), func(f *Func) bool { return f.Sig.Recv() == nil || typeName(f) != typ })
 }
 
+// usualShare is less than what a check needs to make its siblings' lack of it
+// worth a look: here it only has to show that the state is reckoned with at all.
+const usualShare = 0.25
+
 // caused lists the methods of p that use a field which can be nil, without
 // looking whether it is.
-func (ix *Index) caused(p *Package) []*Candidate {
+func (ix *Index) caused(p *Package, least int) []*Candidate {
 	var out []*Candidate
 	seen := map[string]bool{}
 	for _, f := range p.Funcs {
@@ -101,8 +109,24 @@ func (ix *Index) caused(p *Package) []*Candidate {
 		seen[typeName(f)] = true
 		methods := ix.methods(p, typeName(f))
 		causes := ix.causes(p, f, methods)
+		lacking := map[place]int{}
+		for _, c := range causes {
+			handled := 0
+			for _, m := range methods {
+				switch {
+				case ix.lacks(m, c):
+					lacking[c.about]++
+				case m.Exposed() && slices.Contains(c.Handled, m):
+					handled++
+				}
+			}
+			c.Usual = handled >= least && float64(handled) >= usualShare*float64(handled+lacking[c.about])
+		}
 		for _, m := range methods {
-			out = append(out, ix.careless(m, causes)...)
+			for _, c := range ix.careless(m, causes) {
+				c.Lacking = lacking[c.Cause.about]
+				out = append(out, c)
+			}
 		}
 	}
 
@@ -202,14 +226,10 @@ func (m *Func) checksAfter(by *Func) bool {
 // careless lists what m uses without looking, one candidate for each way it
 // can come to be nil.
 func (ix *Index) careless(m *Func, causes []*Cause) []*Candidate {
-	// What only the package can call may never be called in that state.
-	if !usable(m.Sig.Recv()) || m.forSorting() || !m.Exposed() {
-		return nil
-	}
 	var out []*Candidate
 	known := map[*Func]bool{}
 	for _, c := range causes {
-		if m.nilTests[c.about] || m.sets[c.about] || !ix.needs(m, c.about) || !ix.entry(m, []place{c.about}) {
+		if !ix.lacks(m, c) {
 			continue
 		}
 		own := *c
@@ -223,6 +243,17 @@ func (ix *Index) careless(m *Func, causes []*Cause) []*Candidate {
 	}
 
 	return out
+}
+
+// lacks reports whether m uses the field without looking whether it is nil.
+func (ix *Index) lacks(m *Func, c *Cause) bool {
+	// What only the package can call may never be called in that state.
+	if !usable(m.Sig.Recv()) || m.forSorting() || !m.Exposed() {
+		return false
+	}
+
+	return !m.nilTests[c.about] && !m.sets[c.about] && !slices.Contains(c.Handled, m) &&
+		ix.needs(m, c.about) && ix.entry(m, []place{c.about})
 }
 
 // needs reports whether f reads the field, or anything behind it.

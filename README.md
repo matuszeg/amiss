@@ -9,8 +9,8 @@ neither notices. Amiss does, and then finds out whether it matters:
 1. It looks for an early-exit check that most similar functions have and one
    lacks. Similar means: same receiver type, or a parameter of the same type.
    It also follows the cause: it reads which methods leave a field nil, and
-   which others use that field without looking. That needs no similar functions,
-   and no method name has a meaning of its own.
+   which others use that field without looking. No method name has a meaning of
+   its own.
 2. It waits, inside your own tests, for a value to be in the state the check is
    for (here, a closed store) and calls the function on it. If no test gets
    there, it first calls your own method that brings that about, such as `Close`,
@@ -22,8 +22,8 @@ neither notices. Amiss does, and then finds out whether it matters:
 4. If nothing crashed but the function reported success in that state, where a
    test makes a similar function report an error, the finding is **undecided**.
    So is a crash in a function that only its own package can call, one that
-   needs a nil receiver or argument, or one in a state that no other function
-   looks out for. Most of these turn out to be fine, so they
+   needs a nil receiver or argument, or one in a state that few
+   methods of the type look out for: that type may not be meant to be used then. Most of these turn out to be fine, so they
    only show with `-all`.
 
 The same code gives the same findings, except where your tests themselves
@@ -54,10 +54,10 @@ ring_sum.go:4: confirmed: Ring.Sum does not check "r.off"; 2 of 3 similar functi
         	return *new(int), errors.New("off")
         }
 
-store.go:111: confirmed: Store.Size does not check "s.data == nil"; Store.data is nil after Store.Close, which Store.Get, Store.Set, Store.Delete, Store.Keys and 7 more look out for
+store.go:111: confirmed: Store.Size does not check "s.data == nil"; Store.data is nil after Store.Close, and 11 of 20 functions look out for that (Store.Get, Store.Set, Store.Delete, Store.Keys and 7 more)
     called when that is true: panic: runtime error: invalid memory address or nil pointer dereference
         example.com/store.(*Store).Size store.go:114
-    state taken from TestClosed
+    on a value from TestUse, after calling Store.Close
     add:
         if s.data == nil {
         	return *new(int)
