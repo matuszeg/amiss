@@ -30,11 +30,6 @@ How often is a confirmed finding right?
 The other lists were made on 2026-12-22 from the latest releases, by hand, from
 well-known Go modules.
 
-**One module is withheld.** Its project has been told about a finding. Until it
-has a fix, or agrees to publishing, the module is missing from `heldout3.txt`
-and its three rows from `verdicts.csv`: one real, one arguable and one
-undecided. All numbers below still include it.
-
 `heldout` and `heldout2` have been tuned on, so only the others say how Amiss
 does on code it has not seen. One finding in `heldout4` was wrong, and its cause
 was fixed. `heldout5` measures Amiss before it followed causes. `heldout6`
@@ -172,9 +167,28 @@ confirmed finding, and differ on four undecided ones:
 The second reader is a fresh session of the same kind of model, so the two may
 share blind spots. No person has checked the labels.
 
-Its closest calls among the confirmed ones are one in the withheld module, and
-rosedb `Close`, which is safe through the top-level package and only crashes for
-direct users of `index`.
+Its closest calls among the confirmed ones: arrow `Binary.ValueOffsets` would be
+arguable if an empty array without offsets counts as invalid (the module's own
+`Validate` accepts it), and rosedb `Close` is safe through the top-level package
+and only crashes for direct users of `index`.
+
+## What one finding led to
+
+In arrow-go 18.9.0, `Binary.ValueOffsets` crashes on an array with no rows whose
+offsets buffer is empty. Looking into it by hand turned up a worse crash with
+the same missing check, in `GetSpanOffsets`, which Amiss did not report. That
+one happens in a goroutine that arrow-go starts, so the caller cannot recover
+from it:
+
+- `compute.FilterArray` and `FilterRecordBatch` crash on any string, binary or
+  list input with no rows, whatever its offsets buffer. An array fresh from a
+  builder or an empty slice is enough.
+- `compute.TakeArray` crashes only if the offsets buffer is empty too.
+
+It was reported to the project in private first, and this study left the module
+out meanwhile. The project treats it as an ordinary bug, not a vulnerability,
+found that `Filter` is hit more widely than the report said, and is fixing both
+in [apache/arrow-go#1981](https://github.com/apache/arrow-go/pull/1981).
 
 ## How it was run
 
@@ -185,7 +199,7 @@ version with the fix above, which was only run again on modules with a finding,
 except that all of `heldout5` was run with it.
 The table gives those, plus the wrong one, which that version no longer
 reports. Slow modules get further when the machine is less busy: two of the
-findings in `heldout3` only came up in the last run.
+findings in `heldout3`, in arrow, only came up in the last run.
 
 The commits named here are from before this repository was published, so its
 history does not have them. The first commit here has the code of 2ba7d2a.

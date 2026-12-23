@@ -144,6 +144,7 @@ github.com/go-rod/rod v0.116.2
 github.com/tebeka/selenium v0.9.9
 github.com/jhump/protoreflect v1.19.0
 github.com/apache/thrift v0.25.0
+github.com/apache/arrow-go/v18 v18.9.0
 github.com/apache/pulsar-client-go v0.21.0
 github.com/linkedin/goavro/v2 v2.15.0
 github.com/hamba/avro/v2 v2.31.0
