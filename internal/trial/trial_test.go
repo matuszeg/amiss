@@ -485,8 +485,8 @@ func TestMergeKeepsTheInnermost(t *testing.T) {
 	}
 }
 
-// An earlier finding stays, and one that has most functions against it gives
-// way to it, whatever check either is about.
+// A finding that has most functions against it gives way to an earlier one,
+// whatever check either is about.
 func TestMergeWithEarlier(t *testing.T) {
 	finding := func(key, name string, frames ...string) *Finding {
 		c := &scan.Candidate{Func: &scan.Func{Name: name}, Siblings: []*scan.Guard{{Key: key}}, Outvoted: key == "few"}
@@ -497,8 +497,19 @@ func TestMergeWithEarlier(t *testing.T) {
 	mid := finding("few", "Mid", "m.In|x.go|5", "m.Mid|x.go|7")
 	late := finding("few", "Late", "m.In|x.go|5", "m.Mid|x.go|7", "m.Early|x.go|9", "m.Late|x.go|11")
 	merge([]*Finding{early}, []*Finding{late, mid})
-	if early.Verdict != Confirmed || mid.Verdict != Confirmed || late.Verdict != Dropped {
+	if early.Verdict != Confirmed || mid.Verdict != Dropped || late.Verdict != Dropped {
 		t.Errorf("early %s, mid %s, late %s", early.Verdict, mid.Verdict, late.Verdict)
+	}
+
+	// Found later, but further in: the one to fix if it lacks the same check.
+	for _, key := range []string{"few", "most"} {
+		outer := finding(key, "Outer", "m.In|x.go|5", "m.Mid|x.go|7", "m.Outer|x.go|9")
+		outer.Outvoted = false
+		inner := finding("few", "Mid", "m.In|x.go|5", "m.Mid|x.go|7")
+		merge([]*Finding{outer}, []*Finding{inner})
+		if same := key == "few"; (outer.Verdict == Dropped) != same || (inner.Verdict == Dropped) == same {
+			t.Errorf("same check %t: outer %s, inner %s", same, outer.Verdict, inner.Verdict)
+		}
 	}
 }
 

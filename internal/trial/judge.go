@@ -295,23 +295,25 @@ func leftOut(test string) string {
 
 // merge keeps one finding for each crash. A function may lack two checks that
 // both prevent it. And when a function only crashes inside another one that
-// lacks the same check, the other is the one to fix. What was found earlier
-// stays as it is.
+// lacks the same check, the other is the one to fix, also when it was found
+// later.
 func merge(earlier, fs []*Finding) {
 	confirmed := func(f *Finding) bool { return f.Verdict == Confirmed }
 	// inside reports whether a crashed in a call to b's function.
 	inside := func(a, b *Finding) bool {
+		if len(b.Harm.Frames) == 0 || len(b.Harm.Frames) >= len(a.Harm.Frames) || a.Harm.site() != b.Harm.site() {
+			return false
+		}
 		own, _, _ := strings.Cut(b.Harm.Frames[len(b.Harm.Frames)-1], "|")
 
-		return (a.Key() == b.Key() || a.Cause != nil || a.Outvoted) && a.Harm.site() == b.Harm.site() &&
-			slices.ContainsFunc(a.Harm.Frames, func(f string) bool { return strings.HasPrefix(f, own+"|") })
+		return slices.ContainsFunc(a.Harm.Frames, func(f string) bool { return strings.HasPrefix(f, own+"|") })
 	}
 	all := append(slices.Clone(earlier), fs...)
-	for i, f := range fs {
+	for i, f := range all {
 		if !confirmed(f) {
 			continue
 		}
-		for _, g := range all[:len(earlier)+i] {
+		for _, g := range all[:i] {
 			if confirmed(g) && g.Func == f.Func && g.Harm.site() == f.Harm.site() {
 				f.Verdict, f.Reason = Dropped, "same crash as without "+strconv.Quote(g.Check())
 
@@ -322,7 +324,11 @@ func merge(earlier, fs []*Finding) {
 			continue
 		}
 		for _, g := range all {
-			if g != f && confirmed(g) && len(g.Harm.Frames) > 0 && len(g.Harm.Frames) < len(f.Harm.Frames) && inside(f, g) {
+			if g == f || !confirmed(g) {
+				continue
+			}
+			// With two checks to choose from, the one that more functions have wins.
+			if inside(f, g) && (f.Key() == g.Key() || f.Cause != nil || f.Outvoted) || f.Outvoted && !g.Outvoted && inside(g, f) && f.Key() != g.Key() {
 				f.Verdict, f.Reason = Dropped, "same crash as "+g.Func.Name
 
 				break
