@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/matuszeg/amiss/internal/trial"
@@ -70,8 +71,14 @@ func writeReports(ctx context.Context, w io.Writer, items []item, c config) erro
 	}
 	version := moduleVersion(ctx, c.dir)
 	fmt.Fprintln(w, "\nbug reports:")
+	used := map[string]int{}
 	for _, it := range items {
-		name := filepath.Join(c.report, fileName(it))
+		// A function can crash in two ways, each with a report of its own.
+		name := fileName(it)
+		if used[name]++; used[name] > 1 {
+			name += "-" + strconv.Itoa(used[name])
+		}
+		name = filepath.Join(c.report, name+".md")
 		if err := os.WriteFile(name, []byte(it.report(version)), 0o644); err != nil {
 			return err
 		}
@@ -98,15 +105,13 @@ func writeReports(ctx context.Context, w io.Writer, items []item, c config) erro
 }
 
 func fileName(it item) string {
-	name := strings.Map(func(r rune) rune {
+	return strings.Map(func(r rune) rune {
 		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_' {
 			return r
 		}
 
 		return '-'
 	}, it.Package+"."+it.Function)
-
-	return name + ".md"
 }
 
 // report writes the finding up for the people who maintain the code.

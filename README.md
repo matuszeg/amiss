@@ -25,6 +25,8 @@ neither notices. Amiss does, and then finds out whether it matters:
    needs a nil receiver or argument, or one in a state that few
    methods of the type look out for: that type may not be meant to be used then. Most of these turn out to be fine, so they
    only show with `-all`.
+5. Last come the functions that lack a check which a few similar ones have, but
+   most do not. For those only a crash or hang counts.
 
 The same code gives the same findings, except where your tests themselves
 behave differently from run to run. There is no AI in it.
@@ -142,7 +144,7 @@ files that they write and normally remove can stay behind.
 | `-json` | off | everything, as JSON |
 | `-report dir` | | write a bug report for each confirmed finding into `dir` |
 | `-min-siblings` | `2` | functions that must have the check |
-| `-min-share` | `0.5` | share of the similar functions that must have it; private helpers without it are not counted |
+| `-min-share` | `0.5` | share of the similar functions that must have it; private helpers without it are not counted. Below it only a crash or hang counts |
 | `-v` | off | log each test run |
 
 Exit status: 0 nothing confirmed, 1 something confirmed, 2 an error or an

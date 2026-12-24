@@ -202,7 +202,7 @@ func TestReports(t *testing.T) {
 		t.Fatalf("exit code %d\n%s", code, errs.String())
 	}
 	files, err := filepath.Glob(filepath.Join(dir, "*.md"))
-	if err != nil || len(files) != 5 {
+	if err != nil || len(files) != 7 {
 		t.Fatalf("%v, %v", files, err)
 	}
 	for _, f := range files {
@@ -260,5 +260,81 @@ func TestReportWithoutTest(t *testing.T) {
 				t.Errorf("%s: no %q in\n%s", name, w, got)
 			}
 		}
+	}
+}
+
+// Most methods lack the check, so only the one that crashes counts.
+func TestOutvoted(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.21\n",
+		"x.go": `package m
+
+type T struct {
+	closed bool
+	n      *int
+}
+
+func (t *T) A() int { if t.closed { return 0 }; return *t.n }
+func (t *T) B() int { if t.closed { return 0 }; return *t.n }
+func (t *T) Crash() int { return *t.n }
+func (t *T) Around() int { return t.Crash() }
+func (t *T) K() int { if t.n == nil { return 0 }; return *t.n }
+func (t *T) L() int { if t.n == nil { return 1 }; return *t.n }
+func (t *T) M() int { if t.n == nil { return 2 }; return *t.n }
+`,
+		"x_test.go": `package m
+
+import "testing"
+
+func TestOpen(t *testing.T) { n := 7; if (&T{n: &n}).A() != 7 { t.Error("not 7") } }
+func TestClosed(t *testing.T) { if (&T{closed: true}).B() != 0 { t.Error("not 0") } }
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := runJSON(t, 1, "-C", dir)
+	want := map[string]struct {
+		verdict trial.Verdict
+		reason  string
+	}{
+		"T.Crash":  {trial.Confirmed, ""},
+		"T.Around": {trial.Dropped, "same crash as T.Crash"},
+		"T.K":      {trial.Dropped, "no error to return"},
+		"T.L":      {trial.Dropped, "no error to return"},
+		"T.M":      {trial.Dropped, "no error to return"},
+	}
+	if len(got) != len(want) {
+		t.Errorf("%d functions, want %d", len(got), len(want))
+	}
+	for name, w := range want {
+		if it := got[name]; !it.Outvoted || it.Verdict != w.verdict || !strings.Contains(it.Reason, w.reason) {
+			t.Errorf("%s: got %+v", name, it)
+		}
+	}
+	runJSON(t, 0, "-probe=false", "-C", dir)
+
+	var out, errs bytes.Buffer
+	run(t.Context(), []string{"-all", "-C", dir}, &out, &errs)
+	if s := out.String(); !strings.Contains(s, "T.Crash does not check \"t.closed\"; 2 of 7 similar functions do") || strings.Contains(s, "T.K") ||
+		!strings.Contains(s, "1 confirmed, 0 undecided, 1 dropped, 0 the tests could not judge") {
+		t.Errorf("got\n%s%s", s, errs.String())
+	}
+}
+
+func TestTwoReportsOnOneFunction(t *testing.T) {
+	dir := t.TempDir()
+	it := item{
+		Verdict: trial.Confirmed, Package: "example.com/m", Function: "T.X", Check: "t.off", Siblings: []string{"T.A"},
+		Harm: &trial.Harm{Kind: "panic", Message: "no"},
+	}
+	var out bytes.Buffer
+	if err := writeReports(t.Context(), &out, []item{it, it}, config{dir: ".", report: dir}); err != nil {
+		t.Fatal(err)
+	}
+	if files, _ := filepath.Glob(filepath.Join(dir, "*.md")); len(files) != 2 {
+		t.Errorf("got %v", files)
 	}
 }

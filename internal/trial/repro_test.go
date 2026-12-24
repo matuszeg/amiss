@@ -10,7 +10,7 @@ import (
 func reproduced(t *testing.T, src, tests string) map[string]*Finding {
 	t.Helper()
 	ix, p, cands := module(t, src, tests)
-	fs, err := Package(t.Context(), ix, p, cands, Options{Timeout: 10 * time.Second, Probe: true, Repro: true, Verbose: t.Output()})
+	fs, err := Package(t.Context(), ix, p, cands, nil, Options{Timeout: 10 * time.Second, Probe: true, Repro: true, Verbose: t.Output()})
 	if err != nil {
 		t.Fatal(err)
 	}

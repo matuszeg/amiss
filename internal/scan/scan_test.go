@@ -431,6 +431,10 @@ func TestShare(t *testing.T) {
 		if strings.Join(got, " ") != tt.want {
 			t.Errorf("%d siblings, share %v: got %v, want %s", tt.siblings, tt.share, got, tt.want)
 		}
+		all := len(checked(ix, pkgs[0], Options{MinSiblings: tt.siblings}))
+		if few := ix.Outvoted(pkgs[0], Options{MinSiblings: tt.siblings, MinShare: tt.share}); len(few) != all-len(got) {
+			t.Errorf("%d siblings, share %v: %d outvoted, %d not, of %d", tt.siblings, tt.share, len(few), len(got), all)
+		}
 	}
 }
 

@@ -21,6 +21,9 @@ similar functions have and one lacks. Was it forgotten, and does that matter?
   half of the similar functions have the check. Functions that only the package
   itself can call and that lack it are not counted: a helper may leave the
   check to its callers.
+- **Outvoted**: a function that would be a candidate if fewer similar functions
+  lacked the check too. At least two have it, which shows that the project knows
+  the state, but not that this function should mind it. So only harm counts.
 - **Cause**: a field that can be nil, and why: some method sets it to nil, by
   itself or through others it calls. It is read from the code; no name such as
   `Close` means anything to the tool. A method that others can call, and that uses the field without looking whether
@@ -84,7 +87,10 @@ up to three other packages of the module that import it.
 
 A function may lack two checks that both prevent one crash; only the first is
 reported. Causes come last: a function with a confirmed finding is not tried
-again for them.
+again for them. Outvoted functions come after that, when every package has had
+its turn, and only if nothing is confirmed for them yet. The steps are the same,
+but without harm they are dropped, and they never become undecided for reporting
+success.
 
 | Verdict | Means |
 | --- | --- |

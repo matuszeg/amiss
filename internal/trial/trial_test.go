@@ -394,7 +394,7 @@ func TestTroublesomeTests(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			fs, err := Package(t.Context(), ix, p, cands, Options{Timeout: 4 * time.Second, Probe: true, Verbose: io.Discard})
+			fs, err := Package(t.Context(), ix, p, cands, nil, Options{Timeout: 4 * time.Second, Probe: true, Verbose: io.Discard})
 			if err != nil || len(fs) != 1 {
 				t.Fatalf("%d findings, error %v", len(fs), err)
 			}
@@ -473,7 +473,7 @@ func TestMergeKeepsTheInnermost(t *testing.T) {
 		finding(other, "OtherCheck", "lib.F|l.go|1", "m.In|x.go|5", "m.OtherCheck|x.go|40"),
 		finding(guard, "NoFrames"),
 	}
-	merge(fs)
+	merge(nil, fs)
 	for _, f := range fs {
 		want := Confirmed
 		if f.Func.Name == "Out" {
@@ -482,6 +482,23 @@ func TestMergeKeepsTheInnermost(t *testing.T) {
 		if f.Verdict != want {
 			t.Errorf("%s: %s %s", f.Func.Name, f.Verdict, f.Reason)
 		}
+	}
+}
+
+// An earlier finding stays, and one that has most functions against it gives
+// way to it, whatever check either is about.
+func TestMergeWithEarlier(t *testing.T) {
+	finding := func(key, name string, frames ...string) *Finding {
+		c := &scan.Candidate{Func: &scan.Func{Name: name}, Siblings: []*scan.Guard{{Key: key}}, Outvoted: key == "few"}
+
+		return &Finding{Try: &Try{Candidate: c}, Verdict: Confirmed, Harm: &Harm{Kind: "panic", Frames: frames}}
+	}
+	early := finding("most", "Early", "m.In|x.go|5", "m.Mid|x.go|7", "m.Early|x.go|9")
+	mid := finding("few", "Mid", "m.In|x.go|5", "m.Mid|x.go|7")
+	late := finding("few", "Late", "m.In|x.go|5", "m.Mid|x.go|7", "m.Early|x.go|9", "m.Late|x.go|11")
+	merge([]*Finding{early}, []*Finding{late, mid})
+	if early.Verdict != Confirmed || mid.Verdict != Confirmed || late.Verdict != Dropped {
+		t.Errorf("early %s, mid %s, late %s", early.Verdict, mid.Verdict, late.Verdict)
 	}
 }
 
@@ -528,7 +545,7 @@ func TestAliasOf(t *testing.T) {
 func judged(t *testing.T, src, tests string) map[string]*Finding {
 	t.Helper()
 	ix, p, cands := module(t, src, tests)
-	fs, err := Package(t.Context(), ix, p, cands, Options{Timeout: 10 * time.Second, Probe: true, Verbose: t.Output()})
+	fs, err := Package(t.Context(), ix, p, cands, nil, Options{Timeout: 10 * time.Second, Probe: true, Verbose: t.Output()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -681,7 +698,7 @@ func TestOff(t *testing.T) { if m.New(nil).B() != 0 { t.Error("not 0") }; %s }
 			}
 			ix := scan.NewIndex(pkgs)
 			cands := ix.Candidates(pkgs[0], scan.Options{MinSiblings: 2, MinShare: 0.3})
-			fs, err := Package(t.Context(), ix, pkgs[0], cands, Options{Timeout: 10 * time.Second, Probe: true, Verbose: t.Output()})
+			fs, err := Package(t.Context(), ix, pkgs[0], cands, nil, Options{Timeout: 10 * time.Second, Probe: true, Verbose: t.Output()})
 			if err != nil || len(fs) != 1 || fs[0].Func.Name != "T.X" {
 				t.Fatalf("%d findings, error %v", len(fs), err)
 			}
@@ -736,7 +753,7 @@ func (t *T) B() int { if t.off || t.n == nil { return 0 }; return *t.n }
 func (t *T) X() int { return *t.n }
 `, `import "testing"
 func TestT(t *testing.T) { n := 1; if (&T{n: &n}).A()+(&T{n: &n}).B()+(&T{}).A()+(&T{off: true, n: nil}).B() != 2 { t.Error("not 2") } }`)
-	fs, err := Package(t.Context(), ix, p, cands, Options{Timeout: 10 * time.Second, Probe: true})
+	fs, err := Package(t.Context(), ix, p, cands, nil, Options{Timeout: 10 * time.Second, Probe: true})
 	if err != nil || len(fs) != 2 {
 		t.Fatalf("%d findings, error %v", len(fs), err)
 	}

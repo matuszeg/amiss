@@ -28,7 +28,8 @@ const usage = `Usage: amiss [flags] [packages]
 
 Finds functions that lack an early-exit check most of their siblings have,
 such as "if the index is closed, return", or that use a field which another
-method sets to nil, and shows what goes wrong.
+method sets to nil, and shows what goes wrong. Where most siblings lack the
+check too, it only reports a crash or hang.
 
 It runs your tests many times and calls your functions from inside them with
 values the tests created, so run it where running your tests is safe.
@@ -79,7 +80,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&c.report, "report", "", "write a bug report for each confirmed finding into `dir`")
 	fs.BoolVar(&c.verbose, "v", false, "log each test run to standard error")
 	fs.IntVar(&c.opt.MinSiblings, "min-siblings", 2, "functions that must have the check")
-	fs.Float64Var(&c.opt.MinShare, "min-share", 0.5, "share of the sibling functions that must have the check")
+	fs.Float64Var(&c.opt.MinShare, "min-share", 0.5, "share of the sibling functions that must have the check; below it, only a crash or hang counts")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -138,46 +139,55 @@ func find(ctx context.Context, c config, patterns []string, stderr io.Writer) ([
 		return nil, err
 	}
 	ix := scan.NewIndex(pkgs)
-	type job struct {
-		pkg   *scan.Package
-		cands []*scan.Candidate
-	}
-	var jobs []job
-	for _, p := range pkgs {
-		if cands := ix.Candidates(p, c.opt); len(cands) > 0 {
-			jobs = append(jobs, job{p, cands})
-		}
-	}
 	opt := trial.Options{Tags: c.tags, Timeout: c.timeout, Probe: c.probe, Repro: c.report != ""}
 	if c.verbose {
 		opt.Verbose = stderr
 	}
-	var (
-		found = make([][]item, len(jobs))
-		errs  = make([]error, len(jobs))
-		slots = make(chan struct{}, max(1, c.jobs))
-		wg    sync.WaitGroup
-	)
-	for i, jb := range jobs {
-		if c.scan {
-			for _, cand := range jb.cands {
-				found[i] = append(found[i], newItem(&trial.Finding{Try: &trial.Try{Candidate: cand}, Verdict: "candidate", Reason: cand.Doubt}))
-			}
-
-			continue
-		}
-		wg.Go(func() {
-			slots <- struct{}{}
-			defer func() { <-slots }()
-			fs, err := trial.Package(ctx, ix, jb.pkg, jb.cands, opt)
-			errs[i] = err
-			for _, f := range fs {
-				found[i] = append(found[i], newItem(f))
-			}
-		})
+	first := make([][]*scan.Candidate, len(pkgs))
+	for i, p := range pkgs {
+		first[i] = ix.Candidates(p, c.opt)
 	}
-	wg.Wait()
-	items := append([]item{}, slices.Concat(found...)...)
+	if c.scan {
+		items := []item{}
+		for _, cand := range slices.Concat(first...) {
+			items = append(items, newItem(&trial.Finding{Try: &trial.Try{Candidate: cand}, Verdict: "candidate", Reason: cand.Doubt}))
+		}
+
+		return items, nil
+	}
+	found := make([][]*trial.Finding, len(pkgs))
+	errs := make([]error, len(pkgs))
+	judge := func(cands [][]*scan.Candidate) {
+		slots := make(chan struct{}, max(1, c.jobs))
+		var wg sync.WaitGroup
+		for i, p := range pkgs {
+			if len(cands[i]) == 0 || errs[i] != nil {
+				continue
+			}
+			wg.Go(func() {
+				slots <- struct{}{}
+				defer func() { <-slots }()
+				fs, err := trial.Package(ctx, ix, p, cands[i], found[i], opt)
+				found[i] = append(found[i], fs...)
+				errs[i] = err
+			})
+		}
+		wg.Wait()
+	}
+	judge(first)
+	// Checks that most similar functions lack come last, after all packages had
+	// their turn: they are many, and few of them matter.
+	if c.probe {
+		outvoted := make([][]*scan.Candidate, len(pkgs))
+		for i, p := range pkgs {
+			outvoted[i] = ix.Outvoted(p, c.opt)
+		}
+		judge(outvoted)
+	}
+	items := []item{}
+	for _, f := range slices.Concat(found...) {
+		items = append(items, newItem(f))
+	}
 	rank := map[trial.Verdict]int{trial.Confirmed: 0, trial.Undecided: 1, trial.Unknown: 2, trial.Dropped: 3}
 	slices.SortStableFunc(items, func(a, b item) int { return cmp.Compare(rank[a.Verdict], rank[b.Verdict]) })
 
@@ -196,6 +206,7 @@ type item struct {
 	Check    string        `json:"check"`
 	Siblings []string      `json:"siblings"`
 	Lacking  int           `json:"lacking"`
+	Outvoted bool          `json:"outvoted,omitempty"` // more similar functions lack the check than have it
 	Cause    string        `json:"cause,omitempty"`
 	Add      string        `json:"add,omitempty"`
 	Harm     *trial.Harm   `json:"harm,omitempty"`
@@ -220,7 +231,7 @@ func newItem(f *trial.Finding) item {
 	}
 	it := item{
 		Verdict: f.Verdict, Reason: f.Reason, Module: p.Module.Path, Package: p.PkgPath, File: rel(f.Func.File), Line: f.Func.Line,
-		Function: f.Func.Name, Check: f.Check(), Lacking: f.Lacking, Add: f.Paste.Text,
+		Function: f.Func.Name, Check: f.Check(), Lacking: f.Lacking, Outvoted: f.Outvoted, Add: f.Paste.Text,
 		Silent: f.Silent, Test: f.Needs, NotRun: f.NoProbe(), Partial: f.Partial, Repro: newRepro(f.Repro, rel),
 	}
 	for _, g := range f.Siblings {
@@ -259,6 +270,9 @@ func newItem(f *trial.Finding) item {
 func printText(w io.Writer, items []item, c config) {
 	n := map[trial.Verdict]int{}
 	for _, it := range items {
+		if it.Outvoted && it.Harm == nil {
+			continue // most functions lack the check, and nothing says that is wrong
+		}
 		n[it.Verdict]++
 		if c.all || c.scan || it.Verdict == trial.Confirmed {
 			it.print(w)
