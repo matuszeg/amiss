@@ -25,10 +25,16 @@ How often is a confirmed finding right?
 - `heldout7.txt`: a seventh, another random 400 of those modules, none of them in
   `heldout6`, made after private helpers lost their vote and before that version
   was run on it.
+- `heldout8.txt`: an eighth, another random 400 of those modules, picked the
+  same way but with a new filter for generated ones, none of them in another
+  list under the same name. It was made on 2026-12-24 after Amiss learned to try outvoted functions, and before it
+  was run on any of it.
 - `run.sh` runs a list and keeps every candidate with its verdict and reason.
 - `verdicts.csv`: every finding that was ever confirmed, and every undecided
   one from the set-aside lists, up to `heldout5`.
 - `verdicts6.csv`: the same for `heldout6`.
+- `verdicts8.csv`: the confirmed ones of `heldout8`. Its undecided ones were not
+  read.
 
 The other lists were made on 2026-12-22 from the latest releases, by hand, from
 well-known Go modules.
@@ -37,6 +43,41 @@ well-known Go modules.
 does on code it has not seen. One finding in `heldout4` was wrong, and its cause
 was fixed. `heldout5` measures Amiss before it followed causes. `heldout6`
 measures it since. Each change after that has a section of its own.
+
+## Outvoted functions, last: heldout8
+
+Amiss used to leave a function alone if more than half of the similar ones lack
+the check too. Now it tries those after all others, and reports only a crash or
+a hang. As they come last, one run gives both counts: what is confirmed without
+them, and what they add.
+
+| Modules | Confirmed without them | Added | Modules with an added one |
+| --- | --- | --- | --- |
+| tuned on, 40 | 23 | 11 | 4 |
+| `heldout8`, 400 | 4 | 1 | 1 |
+
+The one added in `heldout8` is real: in tonistiigi/fsutil, `LSetxattr` panics on
+a closed root, where `Mknod` returns `os.ErrClosed` and a test asks for that. The
+other four are all genuine crashes, one of them real and three arguable.
+
+The 11 are genuine crashes too, but come from only four modules: six are one
+missing check in go-memdb, for reading from a write transaction that has ended,
+three are a closed transaction in bbolt, and one each is in memberlist and bleve.
+Only the one in memberlist was read as real: `UpdateNode` without a timeout never
+returns after `Shutdown`. The rest are arguable, as the caller goes on using what
+it ended. All but the one in bleve were reproduced through the public API.
+
+So this makes no false alarm here, and adds little: one finding in 400 modules.
+What it costs is time. There are about five to seven times as many functions to
+try, and with 240 seconds for a module 11 of the 400 ran out of it, most before
+the outvoted functions had their turn. 9891 of 16616 of those were therefore not
+tried, nine in ten of them in four modules. 14 modules do not load.
+
+One reader, Claude, decided these labels. There was no second reading, and no
+person has checked them. `heldout8` was run at the commit that made the outer of
+two findings give way to the inner one. A later change gives each run of the
+tests a folder of its own for temporary files; the modules with an added finding
+were run again with it, and give the same ones.
 
 ## Private helpers have no vote: heldout7
 

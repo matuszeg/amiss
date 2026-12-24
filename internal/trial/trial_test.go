@@ -802,3 +802,18 @@ func TestT(t *testing.T) { c := make(chan bool); close(c); if (&T{c: c}).A()+(&T
 		})
 	}
 }
+
+// Tests that never finish cannot remove what they wrote.
+func TestLeavesNoTemporaryFiles(t *testing.T) {
+	tmp := t.TempDir()
+	ix, p, cands := module(t, closing, `import ("os"; "testing")`+closed+`
+		func TestStuck(t *testing.T) { if _, err := os.MkdirTemp("", "left"); err != nil { t.Fatal(err) }; select {} }`)
+	t.Setenv("TMPDIR", tmp)
+	fs, err := Package(t.Context(), ix, p, cands, nil, Options{Timeout: 3 * time.Second, Probe: true})
+	if err != nil || len(fs) != 1 || fs[0].Verdict != Confirmed {
+		t.Fatalf("%d findings, error %v", len(fs), err)
+	}
+	if left, err := os.ReadDir(tmp); err != nil || len(left) > 0 {
+		t.Errorf("left %v, error %v", left, err)
+	}
+}
