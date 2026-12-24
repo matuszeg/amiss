@@ -59,9 +59,16 @@ func (b *bench) run(ctx context.Context, sw switches, limit time.Duration) (resu
 	if sw.tests != nil {
 		args = append(args, "-test.run=^("+strings.Join(sw.tests, "|")+")$")
 	}
+	// Tests that are ended halfway leave their files behind, which can fill the
+	// disk. The name is short because a socket's path has a limit.
+	tmp, err := os.MkdirTemp("", "am")
+	if err != nil {
+		return result{}, err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
 	cmd := exec.CommandContext(ctx, b.bin, args...)
 	cmd.Dir = b.host.Dir
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(os.Environ(), "TMPDIR="+tmp,
 		"AMISS_ON="+sw.on, "AMISS_PROBE="+sw.probe,
 		"AMISS_STATE="+strconv.FormatBool(sw.state), "AMISS_OUT="+log, "AMISS_MAKER="+sw.maker, "AMISS_ARGS="+b.argsFile())
 	if sw.back {
@@ -77,7 +84,7 @@ func (b *bench) run(ctx context.Context, sw switches, limit time.Duration) (resu
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	start := time.Now()
-	err := cmd.Run()
+	err = cmd.Run()
 	if parent.Err() != nil {
 		return result{}, parent.Err()
 	}

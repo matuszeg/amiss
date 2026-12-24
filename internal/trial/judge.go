@@ -92,8 +92,9 @@ const (
 	maxMakers = 3
 )
 
-// Package judges every candidate of one package.
-func Package(ctx context.Context, ix *scan.Index, p *scan.Package, cands []*scan.Candidate, opt Options) ([]*Finding, error) {
+// Package judges every candidate of one package. earlier holds what is known
+// about other candidates of it: a crash found there is not reported again.
+func Package(ctx context.Context, ix *scan.Index, p *scan.Package, cands []*scan.Candidate, earlier []*Finding, opt Options) ([]*Finding, error) {
 	dir, err := os.MkdirTemp("", "amiss-")
 	if err != nil {
 		return nil, err
@@ -131,6 +132,7 @@ func Package(ctx context.Context, ix *scan.Index, p *scan.Package, cands []*scan
 	if err := b.write(); err != nil {
 		return nil, err
 	}
+	all := append(slices.Clone(earlier), out...)
 	var before []*judge
 	for i, host := range append([]*scan.Package{p}, ix.Users(p, maxUsers)...) {
 		open := slices.DeleteFunc(slices.Clone(out), func(f *Finding) bool { return f.Verdict != Unknown })
@@ -143,11 +145,13 @@ func Package(ctx context.Context, ix *scan.Index, p *scan.Package, cands []*scan
 		}
 		if i == 0 && strings.Contains(why, "initialization cycle") && len(cands) > 1 {
 			// One candidate's edits are to blame; do not give up the others.
-			return halves(ctx, ix, p, cands, opt)
+			return halves(ctx, ix, p, cands, earlier, opt)
 		}
 		for _, f := range open {
-			if i := slices.IndexFunc(out, func(g *Finding) bool { return f.Cause != nil && g.Func == f.Func && g.Verdict == Confirmed }); i >= 0 {
-				f.Verdict, f.Reason = Dropped, "it already crashes without "+strconv.Quote(out[i].Check())
+			if i := slices.IndexFunc(all, func(g *Finding) bool {
+				return (f.Cause != nil || f.Outvoted) && g.Func == f.Func && g.Verdict == Confirmed
+			}); i >= 0 {
+				f.Verdict, f.Reason = Dropped, "it already crashes without "+strconv.Quote(all[i].Check())
 
 				continue
 			}
@@ -166,7 +170,7 @@ func Package(ctx context.Context, ix *scan.Index, p *scan.Package, cands []*scan
 			before = append(before, j)
 		}
 	}
-	merge(out)
+	merge(earlier, out)
 	for _, f := range out {
 		if opt.Repro && f.Verdict == Confirmed && ctx.Err() == nil {
 			if f.Repro, err = f.reproduce(ctx, opt); err != nil {
@@ -193,10 +197,10 @@ func (t *Try) rank() int {
 	return 0
 }
 
-func halves(ctx context.Context, ix *scan.Index, p *scan.Package, cands []*scan.Candidate, opt Options) ([]*Finding, error) {
+func halves(ctx context.Context, ix *scan.Index, p *scan.Package, cands []*scan.Candidate, earlier []*Finding, opt Options) ([]*Finding, error) {
 	var out []*Finding
 	for _, half := range [][]*scan.Candidate{cands[:len(cands)/2], cands[len(cands)/2:]} {
-		fs, err := Package(ctx, ix, p, half, opt)
+		fs, err := Package(ctx, ix, p, half, append(slices.Clone(earlier), out...), opt)
 		if err != nil {
 			return nil, err
 		}
@@ -291,21 +295,25 @@ func leftOut(test string) string {
 
 // merge keeps one finding for each crash. A function may lack two checks that
 // both prevent it. And when a function only crashes inside another one that
-// lacks the same check, the other is the one to fix.
-func merge(fs []*Finding) {
+// lacks the same check, the other is the one to fix, also when it was found
+// later.
+func merge(earlier, fs []*Finding) {
 	confirmed := func(f *Finding) bool { return f.Verdict == Confirmed }
 	// inside reports whether a crashed in a call to b's function.
 	inside := func(a, b *Finding) bool {
+		if len(b.Harm.Frames) == 0 || len(b.Harm.Frames) >= len(a.Harm.Frames) || a.Harm.site() != b.Harm.site() {
+			return false
+		}
 		own, _, _ := strings.Cut(b.Harm.Frames[len(b.Harm.Frames)-1], "|")
 
-		return (a.Key() == b.Key() || a.Cause != nil) && a.Harm.site() == b.Harm.site() &&
-			slices.ContainsFunc(a.Harm.Frames, func(f string) bool { return strings.HasPrefix(f, own+"|") })
+		return slices.ContainsFunc(a.Harm.Frames, func(f string) bool { return strings.HasPrefix(f, own+"|") })
 	}
-	for i, f := range fs {
+	all := append(slices.Clone(earlier), fs...)
+	for i, f := range all {
 		if !confirmed(f) {
 			continue
 		}
-		for _, g := range fs[:i] {
+		for _, g := range all[:i] {
 			if confirmed(g) && g.Func == f.Func && g.Harm.site() == f.Harm.site() {
 				f.Verdict, f.Reason = Dropped, "same crash as without "+strconv.Quote(g.Check())
 
@@ -315,8 +323,12 @@ func merge(fs []*Finding) {
 		if !confirmed(f) {
 			continue
 		}
-		for _, g := range fs {
-			if g != f && confirmed(g) && len(g.Harm.Frames) > 0 && len(g.Harm.Frames) < len(f.Harm.Frames) && inside(f, g) {
+		for _, g := range all {
+			if g == f || !confirmed(g) {
+				continue
+			}
+			// With two checks to choose from, the one that more functions have wins.
+			if inside(f, g) && (f.Key() == g.Key() || f.Cause != nil || f.Outvoted) || f.Outvoted && !g.Outvoted && inside(g, f) && f.Key() != g.Key() {
 				f.Verdict, f.Reason = Dropped, "same crash as "+g.Func.Name
 
 				break
@@ -446,6 +458,9 @@ func (j *judge) judge(ctx context.Context, t *Try) (*Finding, error) {
 	}
 	if f.Harm == nil && f.noProbe != "" {
 		return drop(Unknown, f.noProbe)
+	}
+	if f.Harm == nil && t.Outvoted {
+		return drop(Dropped, "it does not crash in that state, and most similar functions lack the check too")
 	}
 	if f.Harm == nil && t.Cause != nil {
 		return drop(Dropped, "it does no harm in that state")

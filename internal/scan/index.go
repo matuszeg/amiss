@@ -131,6 +131,9 @@ type Candidate struct {
 	Cause *Cause
 	// Lacking is how many sibling functions, this one included, lack it.
 	Lacking int
+	// Outvoted is set when more functions lack the check than Options allow. Only
+	// a crash can then show that it is missing.
+	Outvoted bool
 	// Doubt says why the source alone makes this a weak candidate. Only
 	// running the function can turn a weak candidate into a finding.
 	Doubt string
@@ -148,8 +151,22 @@ type family struct {
 }
 
 // Candidates lists the functions of p that lack a check most of their siblings
-// have.
+// have, and those that use what a method sets to nil.
 func (ix *Index) Candidates(p *Package, opt Options) []*Candidate {
+	out := slices.DeleteFunc(ix.uncheckedFuncs(p, opt), func(c *Candidate) bool { return c.Outvoted })
+
+	return append(out, ix.caused(p, opt.MinSiblings)...)
+}
+
+// Outvoted lists the functions of p that lack a check enough others have, but
+// that even more lack.
+func (ix *Index) Outvoted(p *Package, opt Options) []*Candidate {
+	return slices.DeleteFunc(ix.uncheckedFuncs(p, opt), func(c *Candidate) bool { return !c.Outvoted })
+}
+
+// uncheckedFuncs lists the functions of p that lack a check that at least
+// opt.MinSiblings others have.
+func (ix *Index) uncheckedFuncs(p *Package, opt Options) []*Candidate {
 	families := map[string]*family{}
 	var order []*family
 	for _, f := range p.Funcs {
@@ -175,7 +192,7 @@ func (ix *Index) Candidates(p *Package, opt Options) []*Candidate {
 		}
 	}
 
-	return append(out, ix.caused(p, opt.MinSiblings)...)
+	return out
 }
 
 // Key identifies the check, or the cause, across functions.
@@ -243,7 +260,6 @@ func (ix *Index) lacking(p *Package, fam *family, opt Options) []*Candidate {
 			peers++
 		}
 	}
-	kept := out[:0]
 	for _, c := range out {
 		switch {
 		case c.Doubt != "":
@@ -253,12 +269,10 @@ func (ix *Index) lacking(p *Package, fam *family, opt Options) []*Candidate {
 		default:
 			c.Lacking = peers + 1
 		}
-		if float64(len(fam.have)) >= opt.MinShare*float64(len(fam.have)+c.Lacking) {
-			kept = append(kept, c)
-		}
+		c.Outvoted = float64(len(fam.have)) < opt.MinShare*float64(len(fam.have)+c.Lacking)
 	}
 
-	return kept
+	return out
 }
 
 // forSorting reports whether f is one of the methods package sort or

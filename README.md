@@ -25,6 +25,8 @@ neither notices. Amiss does, and then finds out whether it matters:
    needs a nil receiver or argument, or one in a state that few
    methods of the type look out for: that type may not be meant to be used then. Most of these turn out to be fine, so they
    only show with `-all`.
+5. Last come the functions that lack a check which a few similar ones have, but
+   most do not. For those only a crash or hang counts.
 
 The same code gives the same findings, except where your tests themselves
 behave differently from run to run. There is no AI in it.
@@ -114,9 +116,11 @@ not why it matters to anyone.
 
 Before it followed causes, on 769 open source modules it was not tuned on, it
 confirmed 15 findings: 14 are genuine crashes, 11 of them worth fixing. One was a
-false alarm, whose cause is fixed. As it is now, on 400 others, it confirmed 4,
-all genuine crashes, 3 of them worth fixing. So expect few findings, and take
-the ones you get seriously.
+false alarm, whose cause is fixed. Since it does, on 400 others, it confirmed 4,
+all genuine crashes, 3 of them worth fixing. Since it also tries functions that
+most similar ones agree with, it confirmed 5 on another 400: all genuine crashes,
+2 of them worth fixing. So expect few findings, and take the ones you get
+seriously.
 [The study](study/README.md) lists them all.
 
 ## Before you run it
@@ -126,7 +130,8 @@ with values the tests made. Run it only where running your tests is safe. It
 does not call functions that can remove files, start programs or exit, as far
 as it can see from the source. Your files are never changed: every edit goes
 through the go command's `-overlay`. Tests are often ended halfway, though, so
-files that they write and normally remove can stay behind.
+files that they write and normally remove can stay behind, except in the
+folder for temporary files.
 
 ## Flags
 
@@ -142,7 +147,7 @@ files that they write and normally remove can stay behind.
 | `-json` | off | everything, as JSON |
 | `-report dir` | | write a bug report for each confirmed finding into `dir` |
 | `-min-siblings` | `2` | functions that must have the check |
-| `-min-share` | `0.5` | share of the similar functions that must have it; private helpers without it are not counted |
+| `-min-share` | `0.5` | share of the similar functions that must have it; private helpers without it are not counted. Below it only a crash or hang counts |
 | `-v` | off | log each test run |
 
 Exit status: 0 nothing confirmed, 1 something confirmed, 2 an error or an
